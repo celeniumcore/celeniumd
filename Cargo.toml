@@ -1,0 +1,402 @@
+[workspace]
+resolver = "2"
+members = [
+    "evm-relayer",
+    "core",
+    "consensus",
+    "consensus/core",
+    "consensus/client",
+    "consensus/notify",
+    "consensus/pow",
+    "consensus/seq-commit",
+    "consensus/smt-store",
+    "consensus/wasm",
+    "celeniumd",
+    "wasm/core",
+    "math",
+    "crypto/hashes",
+    "crypto/muhash",
+    "crypto/addresses",
+    "crypto/merkle",
+    "crypto/smt",
+    "notify",
+    "indexes/core",
+    "indexes/processor",
+    "indexes/utxoindex",
+    "rpc/macros",
+    "rpc/core",
+    "rpc/service",
+    "rpc/grpc/core",
+    "rpc/grpc/client",
+    "rpc/grpc/server",
+    "rpc/wrpc/server",
+    "rpc/wrpc/client",
+    "mining",
+    "mining/errors",
+    "protocol/p2p",
+    "protocol/flows",
+    "components/addressmanager",
+    "components/connectionmanager",
+    "components/consensusmanager",
+    "bridge",
+    "database",
+    "crypto/txscript",
+    "crypto/txscript/errors",
+    "utils",
+    "utils/tower",
+    "system-info",
+    "build-info",
+    "metrics/perf_monitor",
+    "utils/alloc",
+    "protocol/mining",
+]
+
+[workspace.package]
+rust-version = "1.95.0"
+version = "2.1.0"
+authors = ["Celenium developers"]
+license = "ISC"
+repository = "https://github.com/dimas405/celeniumd"
+edition = "2024"
+include = [
+    "src/**/*.rs",
+    "src/**/*.s",
+    "src/**/*.asm",
+    "src/**/*.r",
+    "src/**/*.hex",
+    "proto/**/*.proto",
+    "static/**/*",
+    "benches/**/*.rs",
+    "build.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+]
+
+[workspace.dependencies]
+celenium-addresses = { version = "2.1.0", path = "crypto/addresses", default-features = false }
+celenium-addressmanager = { version = "2.1.0", path = "components/addressmanager" }
+celenium-connectionmanager = { version = "2.1.0", path = "components/connectionmanager" }
+celenium-consensus = { version = "2.1.0", path = "consensus" }
+celenium-consensus-core = { version = "2.1.0", path = "consensus/core" }
+celenium-consensus-client = { version = "2.1.0", path = "consensus/client" }
+celenium-consensus-notify = { version = "2.1.0", path = "consensus/notify" }
+celenium-consensus-wasm = { version = "2.1.0", path = "consensus/wasm" }
+celenium-consensusmanager = { version = "2.1.0", path = "components/consensusmanager" }
+celenium-core = { version = "2.1.0", path = "core" }
+celenium-database = { version = "2.1.0", path = "database" }
+celenium-grpc-client = { version = "2.1.0", path = "rpc/grpc/client" }
+celenium-grpc-core = { version = "2.1.0", path = "rpc/grpc/core" }
+celenium-grpc-server = { version = "2.1.0", path = "rpc/grpc/server" }
+celenium-hashes = { version = "2.1.0", path = "crypto/hashes", default-features = false }
+celenium-index-core = { version = "2.1.0", path = "indexes/core" }
+celenium-index-processor = { version = "2.1.0", path = "indexes/processor" }
+celenium-math = { version = "2.1.0", path = "math", default-features = false }
+celenium-merkle = { version = "2.1.0", path = "crypto/merkle", default-features = false }
+celenium-smt = { version = "2.1.0", path = "crypto/smt", default-features = false }
+celenium-smt-store = { version = "2.1.0", path = "consensus/smt-store" }
+celenium-mining = { version = "2.1.0", path = "mining" }
+celenium-mining-errors = { version = "2.1.0", path = "mining/errors" }
+celenium-muhash = { version = "2.1.0", path = "crypto/muhash", default-features = false }
+celenium-notify = { version = "2.1.0", path = "notify" }
+celenium-p2p-flows = { version = "2.1.0", path = "protocol/flows" }
+celenium-p2p-lib = { version = "2.1.0", path = "protocol/p2p" }
+celenium-p2p-mining = { version = "2.1.0", path = "protocol/mining" }
+celenium-perf-monitor = { version = "2.1.0", path = "metrics/perf_monitor" }
+celenium-pow = { version = "2.1.0", path = "consensus/pow" }
+celenium-rpc-core = { version = "2.1.0", path = "rpc/core" }
+celenium-seq-commit = { version = "2.1.0", path = "consensus/seq-commit" }
+celenium-rpc-macros = { version = "2.1.0", path = "rpc/macros" }
+celenium-rpc-service = { version = "2.1.0", path = "rpc/service" }
+celenium-txscript = { version = "2.1.0", path = "crypto/txscript" }
+celenium-txscript-errors = { version = "2.1.0", path = "crypto/txscript/errors", default-features = false }
+celenium-utils = { version = "2.1.0", path = "utils", default-features = false }
+celenium-utils-tower = { version = "2.1.0", path = "utils/tower" }
+celenium-system-info = { version = "2.1.0", path = "system-info" }
+celenium-build-info = { version = "2.1.0", path = "build-info" }
+celenium-utxoindex = { version = "2.1.0", path = "indexes/utxoindex" }
+celenium-wasm-core = { version = "2.1.0", path = "wasm/core" }
+celenium-wrpc-client = { version = "2.1.0", path = "rpc/wrpc/client" }
+celenium-wrpc-server = { version = "2.1.0", path = "rpc/wrpc/server" }
+celeniumd = { version = "2.1.0", path = "celeniumd" }
+celenium-alloc = { version = "2.1.0", path = "utils/alloc" }
+
+# external
+aes = "0.8.3"
+ahash = "0.8.6"
+arc-swap = "1.6.0"
+argon2 = "0.5.2"
+async-channel = { version = "2.0.0", default-features = false }
+async-lock = { version = "3.4.2" }
+async-stream = "0.3.5"
+async-trait = "0.1.92"
+base64 = "0.22.1"
+bincode = { version = "1.3.3", default-features = false }
+bitflags = "2.9.4"
+blake2b_simd = { version = "1.0.2", default-features = false }
+blake3 = { version = "1.8.3", default-features = false }
+borsh = { version = "1.5.1", features = ["derive", "rc"], default-features = false }
+bs58 = { version = "0.5.0", features = ["check"], default-features = false }
+bytes = "1.7.1"
+bytemuck = "1.24.0"
+cc = "1.0.83"
+cfb-mode = "0.8.2"
+cfg-if = "1.0.0"
+chacha20poly1305 = "0.10.1"
+clap = { version = "4.5.35", features = ["derive", "string", "cargo"] }
+convert_case = "0.6.0"
+criterion = { version = "0.5.1", default-features = false }
+crossbeam-channel = "0.5.8"
+ctrlc = "3.4.1"
+crypto_box = { version = "0.9.1", features = ["chacha20"] }
+dashmap = "6.0.1"
+derive_builder = "0.20.0"
+derive_more = "0.99.17"
+# derive_more = { version = "1.0.0", features = ["full"] }
+dhat = "0.3.2"
+dirs = "5.0.1"
+downcast = "0.11.0"
+downcast-rs = "1.2.0"
+duration-string = "0.4.0"
+enum-primitive-derive = "0.3.0"
+event-listener = "2.5.3" # TODO "3.0.1"
+evpkdf = "0.2.0"
+faster-hex = { version = "0.9.0", default-features = false }
+fixedstr = { version = "0.5.4", features = ["serde"] }
+flate2 = "1.0.28"
+futures = { version = "0.3.29" }
+futures-util = { version = "0.3.29", default-features = false, features = ["alloc"] }
+getrandom = { version = "0.2.10", features = ["js"] }
+# getrandom 0.3 enters the graph through ahash (ark-*/risc0 chains and
+# workflow-serializer consumers). Crates that pull it in declare `getrandom_03`
+# under a cfg(wasm32) target section with the `wasm_js` backend feature (the
+# backend cfg is set in .cargo/config.toml).
+getrandom_03 = { package = "getrandom", version = "0.3" }
+h2 = "0.4.6"
+hashbrown = { version = "0.15", default-features = false, features = ["default-hasher", "inline-more", "serde"] }
+# h2 = "0.3.21"
+heapless = "0.8.0"
+# heapless = "0.7.16"
+hex = { version = "0.4.3", features = ["serde"] }
+hex-literal = "0.4.1"
+hexplay = "0.3.0"
+hmac = { version = "0.12.1", default-features = false }
+home = "0.5.5"
+http-body = "1.0.1"
+http-body-util = "0.1.2"
+igd-next = { version = "0.17.0", features = ["aio_tokio"] }
+indexmap = "2.1.0"
+ipnet = { version = "2.11.0", default-features = false }
+itertools = { version = "0.13.0", default-features = false }
+js-sys = { version = "=0.3.103", default-features = false }
+keccak = "0.1.4"
+local-ip-address = "0.6.1"
+log = { version = "0.4.20", default-features = false }
+log4rs = "1.4.0"
+mac_address = "1.1.7"
+malachite-base = { version = "0.9.2", default-features = false }
+malachite-nz = { version = "0.9.2", default-features = false }
+md-5 = "0.10.6"
+num = "0.4.1"
+num_cpus = "1.16.0"
+num-traits = "0.2.17"
+once_cell = { version = "1.18.0", default-features = false }
+pad = "0.1.6"
+parking_lot = "0.12.1"
+paste = "1.0.15"
+pbkdf2 = "0.12.2"
+portable-atomic = { version = "1.5.1", features = ["float"] }
+prost = "0.14.3"
+rand = "0.8.5"
+rand_chacha = { version = "0.3.1", default-features = false }
+rand_core = { version = "0.6.4", features = ["std"] }
+rand_distr = "0.4.3"
+rayon = "1.8.0"
+regex = "1.10.2"
+ripemd = { version = "0.1.3", default-features = false }
+rlimit = "0.10.1"
+rocksdb = "0.24.0"
+rv = "0.19.2"
+secp256k1 = { version = "0.29.0", default-features = false, features = ["alloc"] } # TODO "0.28.0"
+self_cell = "1.2.2"
+semver = "1.0.28"
+separator = "0.4.1"
+seqlock = "0.2.0"
+serde = { version = "1.0.190", features = ["derive", "rc", "alloc"], default-features = false }
+serde-value = "0.7.0"
+serde-wasm-bindgen = "0.6.1"
+serde_bytes = "0.11.12"
+serde_json = "1.0.107"
+serde_repr = "0.1.18"
+sha1 = "0.10.6"
+sha2 = { version = "0.10.8", default-features = false }
+sha2-const-stable = "0.1.0"
+sha3 = "0.10.8"
+slugify-rs = "0.0.3"
+smallvec = { version = "1.11.1", features = ["serde", "const_generics"] }
+sorted-insert = "0.2.3"
+subtle = { version = "2.5.0", default-features = false }
+sysinfo = "0.31.2"
+tempfile = "3.8.1"
+textwrap = "0.16.0"
+thiserror = { version = "2.0.18", default-features = false }
+tokio = { version = "1.42.1", features = ["sync"] }
+tokio-stream = "0.1.14"
+toml = "0.8.8"
+tonic = { version = "0.14.5", features = ["tls-webpki-roots", "gzip", "transport"] }
+tonic-prost = "0.14.5"
+tonic-prost-build = { version = "0.14.5" }
+triggered = "0.1.2"
+uuid = { version = "1.16.0", default-features = false }
+wasm-bindgen = { version = "=0.2.126", default-features = false }
+wasm-bindgen-futures = "=0.4.76"
+wasm-bindgen-test = "0.3.76"
+web-sys = "=0.3.103"
+xxhash-rust = { version = "0.8.7", features = ["xxh3"] }
+zerocopy = { version = "0.8", features = ["derive"] }
+zeroize = { version = "1.6.0", default-features = false, features = ["alloc"] }
+pin-project-lite = "0.2.13"
+tower-http = { version = "0.5.2", features = [
+    "map-response-body",
+    "map-request-body",
+] }
+tower = "0.5.1"
+chrono = "0.4.31"
+indexed_db_futures = "0.5.0"
+serde_with = "3.23.0"
+
+# ZK consensus verifier dependencies: do not bump casually.
+# Upstream verifier fixes can change proof/receipt acceptance, so any bump
+# requires malformed-input vectors and consensus review.
+ark-bn254 = "=0.6.0"
+ark-ec = "=0.6.0"
+ark-groth16 = "=0.6.0"
+ark-relations = "=0.6.0"
+ark-serialize = "=0.6.0"
+ark-snark = "=0.6.0"
+risc0-binfmt = "=3.0.4"
+risc0-circuit-recursion = { version = "=4.0.4", default-features = false }
+risc0-core = "=3.0.1"
+risc0-zkp = "=3.0.4"
+risc0-groth16 = "=3.0.4"
+risc0-zkvm = { version="=3.0.4", default-features = false }
+risc0-zkvm-platform = "=2.2.2"
+# workflow dependencies that are not a part of core libraries
+
+# workflow-perf-monitor = { path = "../../../workflow-perf-monitor-rs" }
+workflow-perf-monitor = { package = "kaspa-workflow-perf-monitor", version = "0.0.3" }
+nw-sys = "0.1.6"
+rustls = { version = "0.23.18", default-features = false, features = ["ring"] }
+
+# workflow dependencies
+workflow-core = { version = "0.19.0" }
+workflow-d3 = { version = "0.19.0" }
+workflow-dom = { version = "0.19.0" }
+workflow-log = { version = "0.19.0" }
+workflow-node = { version = "0.19.0" }
+workflow-nw = { version = "0.19.0" }
+# TLS provider/roots are NOT selected here (workspace-wide) so they cannot be
+# forced on SDK consumers. The selection is forwarded by celenium-wrpc-client's own
+# `rustls-tls-*` / `native-tls*` features (default: rustls-tls-webpki-roots),
+# letting a consumer pass `default-features = false` to drop ring. `workflow-rpc`
+# itself defaults to `native-tls`, so default-features must stay disabled here.
+workflow-rpc = { version = "0.19.0", default-features = false }
+workflow-serializer = { version = "0.19.0" }
+workflow-store = { version = "0.19.0" }
+workflow-terminal = { version = "0.19.0" }
+workflow-wasm = { version = "0.19.0" }
+# rustls-based TLS via the OS platform verifier; cross-platform system proxy.
+# `rustls-no-provider` keeps reqwest from pulling the aws-lc-rs crypto provider
+# (which needs a C/cmake toolchain); the wRPC client installs the pure-Rust
+# `ring` provider at startup (see celenium-wrpc-client::ensure_crypto_provider).
+workflow-http = { version = "0.19.0", default-features = false, features = ["rustls-no-provider", "http2", "charset", "system-proxy"] }
+
+# if below is enabled, this means that there is an ongoing work
+# on the workflow-rs crate. This requires that you clone workflow-rs
+# into a sibling folder from https://github.com/workflow-rs/workflow-rs
+# workflow-core = { path = "../workflow-rs/core" }
+# workflow-d3 = { path = "../workflow-rs/d3" }
+# workflow-dom = { path = "../workflow-rs/dom" }
+# workflow-http = { path = "../workflow-rs/http", default-features = false, features = ["rustls-no-provider", "http2", "charset", "system-proxy"] }
+# workflow-log = { path = "../workflow-rs/log" }
+# workflow-node = { path = "../workflow-rs/node" }
+# workflow-nw = { path = "../workflow-rs/nw" }
+# workflow-rpc = { path = "../workflow-rs/rpc", default-features = false, features = ["rustls-tls-webpki-roots"] }
+# workflow-serializer = { path = "../workflow-rs/serializer" }
+# workflow-store = { path = "../workflow-rs/store" }
+# workflow-terminal = { path = "../workflow-rs/terminal" }
+# workflow-wasm = { path = "../workflow-rs/wasm" }
+
+
+# ---
+# workflow-core = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master" }
+# workflow-d3 = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master" }
+# workflow-dom = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master" }
+# workflow-http = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master", default-features = false, features = ["rustls-tls-webpki-roots", "http2", "charset", "macos-system-configuration"] }
+# workflow-log = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master" }
+# workflow-node = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master" }
+# workflow-nw = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master" }
+# workflow-rpc = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master", default-features = false, features = ["rustls-tls-webpki-roots"]  }
+# workflow-serializer = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master" }
+# workflow-store = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master" }
+# workflow-terminal = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master" }
+# workflow-wasm = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master" }
+# https://github.com/aspectron/nw-sys
+# nw-sys = { path = "../nw-sys" }
+
+[profile.release]
+lto = "thin"
+strip = true
+overflow-checks = true
+
+[profile.heap]
+inherits = "release"
+debug = true
+strip = false
+
+# CI optimization: Keep debug fast to compile, but optimize hot-path crates
+# so tests run at reasonable speed without full release builds.
+
+[profile.dev.package.celenium-consensus]
+opt-level = 2
+
+[profile.dev.package.celenium-consensus-core]
+opt-level = 2
+
+[profile.dev.package.celenium-hashes]
+opt-level = 2
+
+[profile.dev.package.celenium-math]
+opt-level = 2
+
+[profile.dev.package.celenium-muhash]
+opt-level = 2
+
+[profile.dev.package.celenium-pow]
+opt-level = 2
+
+[profile.dev.package.celenium-txscript]
+opt-level = 2
+
+# External crates used heavily by consensus/crypto
+[profile.dev.package.blake2b_simd]
+opt-level = 2
+
+[profile.dev.package.rand_chacha]
+opt-level = 2
+
+[profile.dev.package.malachite-base]
+opt-level = 2
+
+[profile.dev.package.malachite-nz]
+opt-level = 2
+
+[profile.dev.package.secp256k1]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 2
+
+[workspace.lints.clippy]
+arithmetic_side_effects = "warn"
+empty_docs = "allow"
+uninlined_format_args = "allow"

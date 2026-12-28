@@ -1,0 +1,61 @@
+[package]
+name = "celenium-rpc-core"
+description = "Celenium RPC core"
+rust-version.workspace = true
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+wasm32-sdk = [
+    "celenium-consensus-client/wasm32-sdk",
+    "celenium-consensus-wasm/wasm32-sdk"
+]
+
+[dependencies]
+celenium-addresses.workspace = true
+celenium-consensus-core.workspace = true
+celenium-consensus-client.workspace = true
+celenium-consensus-notify.workspace = true
+celenium-consensus-wasm.workspace = true
+celenium-core.workspace = true
+celenium-hashes.workspace = true
+celenium-index-core.workspace = true
+celenium-math = { workspace = true, features = ["std"] }
+celenium-mining-errors.workspace = true
+celenium-notify.workspace = true
+celenium-txscript.workspace = true
+celenium-rpc-macros.workspace = true
+
+async-channel.workspace = true
+async-trait.workspace = true
+borsh.workspace = true
+cfg-if.workspace = true
+derive_more.workspace = true
+downcast.workspace = true
+faster-hex.workspace = true
+hex.workspace = true
+js-sys.workspace = true
+log.workspace = true
+paste.workspace = true
+rand.workspace = true
+serde-wasm-bindgen.workspace = true
+serde.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+wasm-bindgen.workspace = true
+workflow-core.workspace = true
+workflow-serializer.workspace = true
+workflow-wasm.workspace = true
+celenium-utils = { workspace = true, features = ["peer-id"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+wasm-bindgen-test.workspace = true
+
+[lints]
+workspace = true

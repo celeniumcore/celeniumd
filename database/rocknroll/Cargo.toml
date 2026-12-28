@@ -1,0 +1,24 @@
+[package]
+name = "celenium-rocknroll"
+publish = false
+description = "Celenium RocksDB developer scanning tools"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+celenium-consensus = { workspace = true, features = ["test-smt-pruning-diagnostics"] }
+celenium-consensus-core.workspace = true
+celenium-database.workspace = true
+celenium-hashes.workspace = true
+celenium-smt-store = { workspace = true, features = ["test-smt-pruning-diagnostics"] }
+celeniumd.workspace = true
+
+clap = { workspace = true, features = ["derive"] }
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+[profile.default]
+src = "."
+test = "test"
+out = "forge-out"
+cache_path = "forge-cache"
+offline = true
+solc = "/home/dx401/.local/solc"
+optimizer = true
+optimizer_runs = 500
+
+[fuzz]
+runs = 500
+
+[invariant]
+runs = 64
+depth = 40
+fail_on_revert = false

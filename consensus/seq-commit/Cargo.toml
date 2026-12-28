@@ -1,0 +1,26 @@
+[package]
+name = "celenium-seq-commit"
+description = "Sequencing commitment types and hashing"
+rust-version.workspace = true
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+
+[dependencies]
+celenium-hashes.workspace = true
+celenium-merkle.workspace = true
+celenium-smt.workspace = true
+
+thiserror.workspace = true
+
+[dev-dependencies]
+celenium-consensus-core.workspace = true
+celenium-smt = { workspace = true, features = ["test-utils"] }
+
+[lints]
+workspace = true

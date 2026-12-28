@@ -1,0 +1,38 @@
+[package]
+name = "celenium-smt-store"
+description = "SMT versioned store — persistent fork-aware DB layer"
+rust-version.workspace = true
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+celenium-consensus-core.workspace = true
+celenium-core.workspace = true
+celenium-database.workspace = true
+celenium-hashes = { workspace = true, features = ["zerocopy"] }
+celenium-seq-commit.workspace = true
+celenium-smt.workspace = true
+celenium-utils.workspace = true
+log = { workspace = true, features = ["kv_std"] }
+parking_lot.workspace = true
+rayon.workspace = true
+rocksdb.workspace = true
+self_cell.workspace = true
+zerocopy = { workspace = true }
+
+[dev-dependencies]
+celenium-database.workspace = true
+celenium-hashes = { workspace = true, features = ["zerocopy"] }
+celenium-seq-commit.workspace = true
+celenium-smt = { workspace = true, features = ["test-utils"] }
+rand.workspace = true
+
+[features]
+test-smt-pruning-diagnostics = []
+
+[lints]
+workspace = true

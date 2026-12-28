@@ -1,0 +1,34 @@
+[package]
+name = "celenium-pow"
+description = "Celenium proof-of-work"
+rust-version.workspace = true
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+wasm32-sdk = []
+
+[dependencies]
+js-sys.workspace = true
+celenium-consensus-core.workspace = true
+celenium-consensus-client.workspace = true
+celenium-hashes.workspace = true
+celenium-math = { workspace = true, features = ["std"] }
+celenium-utils.workspace = true
+wasm-bindgen.workspace = true
+workflow-wasm.workspace = true
+num.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

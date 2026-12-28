@@ -1,0 +1,41 @@
+[package]
+name = "celenium-index-processor"
+description = "Celenium index processor"
+rust-version.workspace = true
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+celenium-consensus-core.workspace = true
+celenium-consensus-notify.workspace = true
+celenium-consensusmanager.workspace = true
+celenium-core.workspace = true
+celenium-database.workspace = true
+celenium-hashes.workspace = true
+celenium-index-core.workspace = true
+celenium-notify.workspace = true
+celenium-utils.workspace = true
+celenium-utxoindex.workspace = true
+
+async-channel.workspace = true
+async-trait.workspace = true
+derive_more.workspace = true
+futures.workspace = true
+log.workspace = true
+paste.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = [ "rt-multi-thread", "macros", "signal" ]}
+triggered.workspace = true
+
+[dev-dependencies]
+celenium-consensus.workspace = true
+parking_lot.workspace = true
+tokio = { workspace = true, features = ["rt", "macros"] }
+rand = {workspace = true,  features = [ "small_rng" ]}
+
+[lints]
+workspace = true

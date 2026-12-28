@@ -1,0 +1,39 @@
+[package]
+name = "celenium-consensus-wasm"
+description = "Celenium consensus core WASM bindings"
+rust-version.workspace = true
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+wasm32-sdk = []
+wasm32-types = []
+
+[dependencies]
+celenium-consensus-core.workspace = true
+celenium-consensus-client.workspace = true
+celenium-addresses.workspace = true
+celenium-txscript.workspace = true
+celenium-hashes.workspace = true
+celenium-utils.workspace = true
+
+cfg-if.workspace = true
+faster-hex.workspace = true
+js-sys.workspace = true
+rand.workspace = true
+secp256k1 = { workspace = true, features = ["std", "global-context", "rand-std", "serde"] }
+serde_json.workspace = true
+serde-wasm-bindgen.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+wasm-bindgen.workspace = true
+
+workflow-wasm.workspace = true
+workflow-log.workspace = true
+
+[lints]
+workspace = true

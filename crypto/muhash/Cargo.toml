@@ -1,0 +1,44 @@
+[package]
+name = "celenium-muhash"
+description = "Celenium Muhash library"
+categories = ["no-std"]
+rust-version.workspace = true
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+include.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["std"]
+std = [
+    "celenium-hashes/std",
+    "celenium-math/std",
+    "rand_chacha/std",
+    "serde/std",
+]
+
+[dependencies]
+celenium-hashes.workspace = true
+celenium-math.workspace = true
+rand_chacha.workspace = true
+serde.workspace = true
+
+# For the exhuative tests, should only be enabled with release
+rayon = { workspace = true, optional = true }
+
+[dev-dependencies]
+criterion.workspace = true
+rand.workspace = true
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+rust = { unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] } }
+
+[lints.clippy]
+empty_docs = "allow"
+uninlined_format_args = "allow"
