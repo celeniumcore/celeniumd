@@ -56,7 +56,7 @@ rust-version = "1.95.0"
 version = "2.1.0"
 authors = ["Celenium developers"]
 license = "ISC"
-repository = "https://github.com/dimas405/celeniumd"
+repository = "https://github.com/celeniumcore/celeniumd"
 edition = "2024"
 include = [
     "src/**/*.rs",

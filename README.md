@@ -151,6 +151,10 @@ Miners connect to the local Stratum server (`:5556`) or let the built-in CPU min
 
 The `bridge/` crate implements the Stratum server, share accounting, and block submission to the local node over its JSON-RPC. Mining payouts go to the address passed to `mine`.
 
+## Releases
+
+Prebuilt Linux x86_64 tarballs (CLI + `celeniumd` + `stratum-bridge` + `reth` + L2 files) are published under [Releases](https://github.com/celeniumcore/celeniumd/releases). The latest is `celeniumd-2.1.0-linux-x64.tar.gz` with a matching `.sha256` file.
+
 ## Documentation
 
 - Protocol and release notes: [celeniumcore/celenium](https://github.com/celeniumcore/celenium)
@@ -160,7 +164,7 @@ The `bridge/` crate implements the Stratum server, share accounting, and block s
 
 ## Issue tracker
 
-The [integrated GitHub issue tracker](https://github.com/dimas405/celeniumd/issues) is used for this project.
+The [integrated GitHub issue tracker](https://github.com/celeniumcore/celeniumd/issues) is used for this project.
 
 ## License
 
