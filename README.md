@@ -2,7 +2,7 @@
 
 [![ISC License](https://img.shields.io/badge/license-ISC-blue.svg)](https://choosealicense.com/licenses/isc/)
 
-Celeniumd is the reference full node implementation of Celenium (CEN), a proof-of-work blockDAG network. One node runs the whole stack:
+Celeniumd is the reference full node implementation of Celenium (CEN), a proof-of-work blockDAG network — the node, the L2 chain, and the mining server in one binary set. One node runs the whole stack:
 
 - **L1** — the Celenium blockDAG node: GHOSTDAG consensus, kHeavyHash proof-of-work, UTXO ledger, mempool, P2P networking, and JSON-RPC / wRPC / gRPC services.
 - **L2** — an EVM-compatible chain (chain ID 13371): chain spec, bridge contracts, L1 ⇄ L2 relayer, and an L2 follower/sequencer.
