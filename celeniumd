@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# celeniumd — node Celenium lengkap: L1 (celeniumd) + L2 (reth, chain 13371) + follower L2 + mining.
+#
+#   celeniumd init      siapkan data di ~/.celeniumd (unduh snapshot L2 sekali)
+#   celeniumd start     jalankan L1 + L2 + follower
+#   celeniumd mine <alamat cen69:...> [threads]
+#                       jalankan miner CPU + stratum lokal yang menambang ke node ini
+#   celeniumd stop      hentikan semuanya (termasuk miner)
+#   celeniumd status    cek node L1, L2, follower, mining
+#   celeniumd logs [l1|l2|follow|mine]
+#
+# Override port / sumber dengan env: L1_RPC_PORT L1_P2P_PORT L1_BORSH_PORT L2_RPC_PORT
+# L2_ENGINE_PORT L2_P2P_PORT L2_METRICS_PORT L1_SEED L2_FOLLOW_SRC SNAPSHOT_URL
+# MINING_PORT MINING_THREADS MINING_DASH_PORT MINING_PROM_PORT CELENIUMD_HOME.
+
+set -u
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+NODE_HOME=${CELENIUMD_HOME:-${CELENIUM_NODE_HOME:-$HOME/.celeniumd}}
+VERSION=$(cat "$SCRIPT_DIR/VERSION" 2>/dev/null || echo dev)
+
+L1_BIN=$SCRIPT_DIR/bin/celeniumd
+L2_BIN=$SCRIPT_DIR/bin/reth
+BRIDGE_BIN=$SCRIPT_DIR/bin/stratum-bridge
+L2_SRC=$SCRIPT_DIR/l2
+
+L1_RPC_PORT=${L1_RPC_PORT:-26110}
+L1_P2P_PORT=${L1_P2P_PORT:-26111}
+L1_BORSH_PORT=${L1_BORSH_PORT:-27110}
+L2_RPC_PORT=${L2_RPC_PORT:-8545}
+L2_ENGINE_PORT=${L2_ENGINE_PORT:-8551}
+L2_P2P_PORT=${L2_P2P_PORT:-30303}
+L2_METRICS_PORT=${L2_METRICS_PORT:-9009}
+MINING_PORT=${MINING_PORT:-5556}
+MINING_THREADS=${MINING_THREADS:-1}
+MINING_DASH_PORT=${MINING_DASH_PORT:-3032}
+MINING_PROM_PORT=${MINING_PROM_PORT:-2115}
+L1_SEED=${L1_SEED:-109.123.235.168:30026}
+L2_FOLLOW_SRC=${L2_FOLLOW_SRC:-https://celenium.web.id/rpc}
+SNAPSHOT_URL=${SNAPSHOT_URL:-https://celenium.web.id/downloads/celenium-l2-snapshot.tar.gz}
+
+L1_DIR=$NODE_HOME/l1
+L2_DIR=$NODE_HOME/l2
+MINING_DIR=$NODE_HOME/mining
+LOG_DIR=$NODE_HOME/logs
+JWT=$L2_DIR/jwt.hex
+
+say() { echo "[celeniumd] $*"; }
+port_up() { ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]$1\$"; }
+
+cmd_init() {
+  mkdir -p "$L1_DIR" "$L2_DIR" "$LOG_DIR" || return 1
+  cp -f "$L2_SRC/genesis-prod.json" "$L2_DIR/genesis-prod.json" || return 1
+  cp -f "$L2_SRC/follow-l2.py" "$L2_DIR/follow-l2.py" || return 1
+  if [ ! -s "$JWT" ]; then
+    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$JWT"
+    echo >> "$JWT"
+    chmod 600 "$JWT"
+    say "jwt dibuat: $JWT"
+  fi
+  if [ ! -d "$L2_DIR/data/db" ]; then
+    say "unduh snapshot L2 dari $SNAPSHOT_URL ..."
+    curl -fSL --retry 3 -o "$NODE_HOME/l2-snapshot.tar.gz" "$SNAPSHOT_URL" || { say "GAGAL unduh snapshot"; return 1; }
+    tar -xzf "$NODE_HOME/l2-snapshot.tar.gz" -C "$L2_DIR" || { say "GAGAL ekstrak snapshot"; return 1; }
+    rm -f "$NODE_HOME/l2-snapshot.tar.gz"
+  fi
+  say "init selesai — data di $NODE_HOME"
+  say "lanjut: $0 start"
+}
+
+cmd_start() {
+  [ -d "$L2_DIR/data/db" ] || { say "belum init — jalankan: $0 init"; return 1; }
+  command -v python3 >/dev/null || { say "butuh python3"; return 1; }
+
+  if port_up "$L1_RPC_PORT"; then
+    say "L1 sudah jalan (port $L1_RPC_PORT)"
+  else
+    say "start L1 celeniumd ..."
+    setsid -f "$L1_BIN" --appdir="$L1_DIR" \
+      --listen="0.0.0.0:$L1_P2P_PORT" --addpeer="$L1_SEED" \
+      --rpclisten="127.0.0.1:$L1_RPC_PORT" --rpclisten-borsh="127.0.0.1:$L1_BORSH_PORT" \
+      --utxoindex --nodnsseed --disable-upnp --ram-scale=0.3 \
+      --retention-period-days=2 --enable-unsynced-mining --yes \
+      >> "$LOG_DIR/l1.log" 2>&1 < /dev/null
+  fi
+
+  if port_up "$L2_RPC_PORT"; then
+    say "L2 sudah jalan (port $L2_RPC_PORT)"
+  else
+    say "start L2 reth ..."
+    setsid -f "$L2_BIN" node --chain "$L2_DIR/genesis-prod.json" --datadir "$L2_DIR/data" \
+      --http --http.addr 127.0.0.1 --http.port "$L2_RPC_PORT" \
+      --http.api eth,net,web3,txpool,admin \
+      --authrpc.addr 127.0.0.1 --authrpc.port "$L2_ENGINE_PORT" --authrpc.jwtsecret "$JWT" \
+      --port "$L2_P2P_PORT" --disable-discovery --metrics "127.0.0.1:$L2_METRICS_PORT" \
+      --log.file.max-files 0 \
+      >> "$LOG_DIR/l2.log" 2>&1 < /dev/null
+  fi
+
+  for _ in $(seq 1 60); do port_up "$L2_RPC_PORT" && break; sleep 1; done
+  port_up "$L2_RPC_PORT" || say "PERINGATAN: L2 belum listen — cek $LOG_DIR/l2.log"
+
+  if pgrep -f "$L2_DIR/follow-l2.py" >/dev/null; then
+    say "follower L2 sudah jalan"
+  else
+    say "start follower L2 ..."
+    FOLLOW_SRC="$L2_FOLLOW_SRC" FOLLOW_DST_RPC="http://127.0.0.1:$L2_RPC_PORT" \
+    FOLLOW_ENGINE="http://127.0.0.1:$L2_ENGINE_PORT" FOLLOW_JWT="$JWT" \
+      setsid -f python3 "$L2_DIR/follow-l2.py" >> "$LOG_DIR/follow.log" 2>&1 < /dev/null
+  fi
+  sleep 2
+  cmd_status
+}
+
+cmd_mine() {
+  local addr=${1:-}
+  local threads=${2:-$MINING_THREADS}
+  if [ -z "$addr" ]; then
+    say "pakai: $0 mine <alamat cen69:...> [threads]"
+    return 1
+  fi
+  case "$addr" in
+    cen69:*) ;;
+    *) say "alamat harus berawalan cen69: (contoh: cen69:q...)"; return 1 ;;
+  esac
+  if ! [[ "$threads" =~ ^[0-9]+$ ]] || [ "$threads" -lt 1 ]; then
+    say "threads harus angka >= 1"; return 1
+  fi
+  [ -x "$BRIDGE_BIN" ] || { say "binary mining tidak ada: $BRIDGE_BIN"; return 1; }
+  port_up "$L1_RPC_PORT" || { say "node L1 belum jalan — jalankan dulu: $0 start"; return 1; }
+
+  mkdir -p "$MINING_DIR" "$LOG_DIR"
+  cat > "$MINING_DIR/config.yaml" <<EOF
+celeniumd_address: "127.0.0.1:$L1_RPC_PORT"
+block_wait_time: 1000
+print_stats: true
+log_to_file: false
+health_check_port: ""
+web_dashboard_port: ":$MINING_DASH_PORT"
+var_diff: true
+shares_per_min: 6
+var_diff_stats: true
+pow2_clamp: true
+extranonce_size: 2
+coinbase_tag_suffix: ""
+pool_address: "$addr"
+instances:
+  - stratum_port: ":$MINING_PORT"
+    min_share_diff: 0.0001
+    prom_port: ":$MINING_PROM_PORT"
+    log_to_file: false
+EOF
+
+  if pgrep -f "$MINING_DIR/config.yaml" >/dev/null; then
+    say "miner sudah jalan — berhenti dulu: $0 stop"
+    return 1
+  fi
+
+  say "start mining: stratum :$MINING_PORT, CPU $threads thread, reward $addr"
+  setsid -f "$BRIDGE_BIN" --config "$MINING_DIR/config.yaml" \
+    --node-mode external --skip-sync-wait \
+    --internal-cpu-miner --internal-cpu-miner-address "$addr" \
+    --internal-cpu-miner-threads "$threads" \
+    >> "$LOG_DIR/mine.log" 2>&1 < /dev/null
+
+  for _ in $(seq 1 15); do port_up "$MINING_PORT" && break; sleep 1; done
+  if port_up "$MINING_PORT"; then
+    say "miner UP — stratum port $MINING_PORT, dashboard http://127.0.0.1:$MINING_DASH_PORT"
+  else
+    say "PERINGATAN: stratum belum listen — cek $LOG_DIR/mine.log"
+    return 1
+  fi
+}
+
+cmd_stop() {
+  pkill -f "$MINING_DIR/config.yaml" 2>/dev/null && say "miner dihentikan"
+  pkill -f "$L2_DIR/follow-l2.py" 2>/dev/null && say "follower dihentikan"
+  pkill -f -- "--datadir $L2_DIR/data" 2>/dev/null && say "L2 dihentikan"
+  pkill -f -- "--appdir=$L1_DIR" 2>/dev/null && say "L1 dihentikan"
+  sleep 1
+}
+
+cmd_status() {
+  echo "celeniumd $VERSION — $NODE_HOME (L1 + L2 + mining)"
+  if port_up "$L1_RPC_PORT"; then
+    echo "L1 celeniumd : UP   (rpc $L1_RPC_PORT, p2p $L1_P2P_PORT)"
+  else
+    echo "L1 celeniumd : DOWN"
+  fi
+  if port_up "$L2_RPC_PORT"; then
+    blk=$(curl -s -m 5 -X POST -H 'Content-Type: application/json' \
+      --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' \
+      "http://127.0.0.1:$L2_RPC_PORT" 2>/dev/null \
+      | python3 -c 'import sys,json;print(int(json.load(sys.stdin)["result"],16))' 2>/dev/null)
+    echo "L2 reth      : UP   (rpc $L2_RPC_PORT, block ${blk:-?})"
+  else
+    echo "L2 reth      : DOWN"
+  fi
+  if pgrep -f "$L2_DIR/follow-l2.py" >/dev/null; then
+    echo "follower L2  : UP"
+  else
+    echo "follower L2  : DOWN"
+  fi
+  if pgrep -f "$MINING_DIR/config.yaml" >/dev/null; then
+    echo "mining       : UP   (stratum $MINING_PORT, dashboard $MINING_DASH_PORT)"
+  else
+    echo "mining       : DOWN"
+  fi
+  echo "log          : $LOG_DIR/{l1,l2,follow,mine}.log"
+}
+
+cmd_logs() {
+  case "${1:-all}" in
+    l1) tail -n 50 -f "$LOG_DIR/l1.log" ;;
+    l2) tail -n 50 -f "$LOG_DIR/l2.log" ;;
+    follow) tail -n 50 -f "$LOG_DIR/follow.log" ;;
+    mine) tail -n 50 -f "$LOG_DIR/mine.log" ;;
+    *) tail -n 30 "$LOG_DIR/l1.log" "$LOG_DIR/l2.log" "$LOG_DIR/follow.log" "$LOG_DIR/mine.log" ;;
+  esac
+}
+
+case "${1:-}" in
+  init) cmd_init ;;
+  start) cmd_start ;;
+  mine) cmd_mine "${2:-}" "${3:-$MINING_THREADS}" ;;
+  stop) cmd_stop ;;
+  restart) cmd_stop; cmd_start ;;
+  status) cmd_status ;;
+  logs) cmd_logs "${2:-all}" ;;
+  version) echo "$VERSION" ;;
+  *) echo "pakai: $0 {init|start|mine <alamat cen69:...> [threads]|stop|restart|status|logs [l1|l2|follow|mine]|version}"; exit 1 ;;
+esac
