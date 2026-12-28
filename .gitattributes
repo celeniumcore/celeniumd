@@ -1,0 +1,10 @@
+* text=auto eol=lf
+
+# Make GitHub's language sidebar reflect what the node is written in.
+*.rs linguist-language=Rust
+*.py linguist-language=Python
+*.sh linguist-language=Shell
+
+# Docs and vendored data do not count toward the language bar.
+docs/* linguist-documentation
+evm-relayer/contracts/lib/* linguist-vendored
