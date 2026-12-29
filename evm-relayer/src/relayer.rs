@@ -329,32 +329,57 @@ pub async fn tick(cfg: &Config, l1: &L1, evm: &EvmRpc, state: &mut State) -> Res
     let sk = secp256k1::SecretKey::from_slice(&cfg.evm_key).map_err(|e| e.to_string())?;
     let nm = NonceManager::new(address_from_key(&sk));
 
+    let pp = Hash::from_slice(&info.pruning_point_hash.as_bytes());
+    let orphan_daa: u64 = std::env::var("L1_ORPHAN_DAA").ok().and_then(|v| v.parse().ok()).unwrap_or(600);
+
+    // Kursor dari state. Bila dikenal dan masih di rantai virtual → jalur normal (backlog
+    // dicicil CATCH_UP_CHUNK per tick). Kosong + jarak DAA melebar = kursor orphan (X-9);
+    // Err = basi/ter-prune (X-3). Keduanya masuk jalur pemulihan dari pruning point.
+    let mut added_opt: Option<Vec<Hash>> = None;
     if let Ok(from) = hash_from_str(&state.last_sink) {
-        if let Ok(added) = l1.added_since(from).await {
-            let chunk = next_chunk(&added, min_conf, CATCH_UP_CHUNK);
-            if chunk.is_empty() {
-                return Ok(0);
+        match l1.added_since(from).await {
+            Ok(added) if !added.is_empty() => added_opt = Some(added),
+            Ok(_) => {
+                if l1.cursor_orphan(from, info.virtual_daa_score, orphan_daa).await? {
+                    eprintln!("WARN kursor {} orphan (jarak DAA > {}); rescan dari pruning point", state.last_sink, orphan_daa);
+                } else {
+                    return Ok(0); // sudah catch-up
+                }
             }
-            let found = l1.scan_blocks(chunk, cfg.bridge_l1_script.as_deref()).await?;
-            let (n, failed) = relay_found(cfg, evm, found, state, &nm).await;
-            if !failed {
-                state.last_sink = hex::encode(chunk.last().expect("chunk tidak kosong").as_bytes());
-            }
-            state.save(&cfg.state_path)?;
-            return Ok(n);
+            Err(e) => eprintln!("WARN kursor {} tak dikenal/ter-prune ({}); rescan dari pruning point", state.last_sink, e),
         }
-        // Err = kursor basi / ter-prune → jatuh ke jendela bergulir di bawah.
     }
 
-    // Fallback: jendela bergulir `span` blok dari sink lewat selected parent.
-    // Biaya = jumlah blok yang di-get, jadi L1_CONFIRM_DEPTH yang besar membuat tiap
-    // tick lebih berat; pakai secukupnya.
-    let span = cfg.depth.clamp(64, 10_000);
-    let (recent, found) = l1.scan_recent(sink, span, min_conf, cfg.bridge_l1_script.as_deref()).await?;
-    let watermark = recent.last().copied().unwrap_or(sink);
+    if added_opt.is_none() {
+        // X-3: pemulihan penuh — rantai virtual sejak pruning point, bukan hanya `span`
+        // blok terakhir. Backlog besar dicicil CATCH_UP_CHUNK blok per tick (cursor maju).
+        let added = match l1.added_since(pp).await {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("WARN added_since(pruning point) gagal: {e}; fallback jendela bergulir");
+                let span = cfg.depth.clamp(64, 10_000);
+                let (recent, found) = l1.scan_recent(sink, span, min_conf, cfg.bridge_l1_script.as_deref()).await?;
+                let watermark = recent.last().copied().unwrap_or(sink);
+                let (n, failed) = relay_found(cfg, evm, found, state, &nm).await;
+                if !failed {
+                    state.last_sink = hex::encode(watermark.as_bytes());
+                }
+                state.save(&cfg.state_path)?;
+                return Ok(n);
+            }
+        };
+        added_opt = Some(added);
+    }
+
+    let added = added_opt.expect("added sudah terisi");
+    let chunk = next_chunk(&added, min_conf, CATCH_UP_CHUNK);
+    if chunk.is_empty() {
+        return Ok(0);
+    }
+    let found = l1.scan_blocks(chunk, cfg.bridge_l1_script.as_deref()).await?;
     let (n, failed) = relay_found(cfg, evm, found, state, &nm).await;
     if !failed {
-        state.last_sink = hex::encode(watermark.as_bytes());
+        state.last_sink = hex::encode(chunk.last().expect("chunk tidak kosong").as_bytes());
     }
     state.save(&cfg.state_path)?;
     Ok(n)

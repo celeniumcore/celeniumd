@@ -94,3 +94,21 @@ Bukti eksekusi (terverifikasi di VPS):
 - **Audit eksternal:** `docs/audit-external-panel-2026-12-29.md` — panel 7 model via ciprouter (gpt-6-luna, solar-mini-4-5 laporan penuh; glm-5-3-flash, qwen-3.8-27b, deepseek-v4-flash-0731, nemotron-3.5-super, sensenova-6.9-flash trace).
 - **Gerbang jadi hijau:** C-3, C-7, B-4, X-1 (fail-closed state), X-2 (default network), X-5.
 - **Tetap terbuka:** B-2 (kompartemen kunci), C-1/C-4/C-5 (butuh deploy V4), B-5 (premine), X-3 (rescan cursor), X-9 (reorg rollback), Fase A/C (trusted bridge), audit manusia, sequencer/finality, liveness L1.
+
+## Addendum 29 Des 2026 (malam) — V4, X-3/X-9, panel pembangun
+
+- **Kontrak V4** (`contracts/bridge0824/CeleniumBridgeV4.sol`, ABI/digest sama dengan V3):
+  C-1 gas penerima tak dibatasi 100k; C-4 nonce wajib naik per relayer (`mapping(address=>uint64)` —
+  koreksi dari `glm-5-3-flash` bahwa nonce global akan mem-brick deposit setelah rotasi relayer);
+  C-5 tolak tanda tangan high-s. `forge test`: **28 lulus** (12 V4 + 9 V3 + 6 Bridge + test V4 audit).
+- **V4 live:** `0xaD69E2ff5cf8516DB670452e8Ed0260d876D466d` (deploy `0x21113c6a…e198`), pool 0,06 CEN
+  (`0xb09122f6…0d0b`), `accountingOk=true`; V3 `0xbAd110…3483` di-pause (`0x593c47df…8d9c`).
+  Relayer prod memakai V4 (`BRIDGE_ADDRESS` di credstore diganti, backup `relayer-prod.env.cred.bak-v3`).
+- **Relayer:** X-3 pemulihan dari pruning point (dicicil `CATCH_UP_CHUNK` per tick) menggantikan
+  fallback `scan_recent`; X-9 deteksi kursor orphan via jarak `virtual_daa_score` vs `daa_score`
+  kursor (`L1_ORPHAN_DAA`, default 600). Rollback kredit L2 untuk reorg > `min_conf` belum ada.
+- **Panel pembangun (ciprouter):** `deepseek-v4-flash-0731`, `glm-5-3-flash`, `qwen-3.8-27b` — output
+  `~/celenium-build/external-audit/v4-review-*.md`; satu temuan diadopsi (nonce per relayer).
+- **B-5:** premine 1,0 CEN di `0x9fE4…a6e0` (tanpa kunci di tangan operator) tetap tidak likuid;
+  backing L1 suplai L2 = 0 → belum hijau.
+- **Sisa gerbang:** B-2, B-5, X-9 (rollback dalam), Fase A/C, audit manusia, sequencer/finality, liveness L1.

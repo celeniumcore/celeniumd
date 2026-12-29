@@ -173,6 +173,17 @@ impl L1 {
         Ok(v.added_chain_block_hashes)
     }
 
+    /// Deteksi kursor ter-orphan/ter-prune saat `added_since` membalas kosong (X-9).
+    /// Ambang DAA (`L1_ORPHAN_DAA`, default 600) memisahkan "sudah catch-up" (jarak tip kecil)
+    /// dari "kursor di rantai lama" (jarak melebar). Block tak dikenal dianggap orphan.
+    pub async fn cursor_orphan(&self, cursor: Hash, virtual_daa_score: u64, threshold: u64) -> L1Result<bool> {
+        let blk = self.call(|c| async move { c.get_block(cursor, false).await }).await;
+        match blk {
+            Ok(b) => Ok(virtual_daa_score.saturating_sub(b.header.daa_score) > threshold),
+            Err(_) => Ok(true),
+        }
+    }
+
     /// Telusuri `span` blok ke belakang dari `sink` lewat selected parent, sekaligus
     /// memindai payload Deposit. Biaya terikat jumlah blok (bukan panjang rantai),
     /// dan selalu mengikuti rantai kanonik — tidak ada watermark yang bisa basi.

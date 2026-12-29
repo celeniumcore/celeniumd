@@ -53,3 +53,28 @@ idempoten, state DB ber-lock, fail-closed state, payout otomatis bertimer. Bloki
 
 > Catatan: panel AI ini adalah alat bantu audit eksternal, bukan pengganti audit manusia/BRIN.
 > Temuan yang diterima di atas diverifikasi ke kode dan state on-chain sebelum ditambal.
+
+## 4. Update 29 Des 2026 malam — pembangunan lanjutan (dengan panel pembangun ciprouter)
+
+Model dipakai sebagai rekan pembangun (satu prompt identik, output di
+`~/celenium-build/external-audit/v4-review-*.md`): `deepseek-v4-flash-0731`, `glm-5-3-flash`,
+`qwen-3.8-27b`. Temuan panel yang diadopsi: **rotasi relayer akan mem-brick deposit** bila nonce
+dicek terhadap satu `lastDepositNonce` global (nonce akun relayer baru bisa lebih kecil) → nonce
+di-scope per relayer (`mapping(address => uint64)`), ditambah test rotasi.
+
+| ID | Status baru | Bukti |
+|---|---|---|
+| C-1 | **DITAMBAL di V4** | `CeleniumBridgeV4.sol` — `payable(to).call{value: amount}("")` tanpa batas gas 100k; test `test_c1_deposit_to_gas_heavy_contract_ok` (penerima kontrak >100k gas) |
+| C-4 | **DITAMBAL di V4** | `require(nonce > _lastDepositNonce[msg.sender])`; test `test_c4_nonce_must_strictly_increase`, `test_c4_nonce_scoped_per_relayer_survives_rotation` |
+| C-5 | **DITAMBAL di V4** | low-s `require(uint256(s) <= n/2)`; test `test_c5_high_s_signature_rejected` |
+| X-3 | **DITAMBAL** | `tick` saat kursor tak dikenal/ter-prune → `added_since(pruning_point_hash)` + dicicil `CATCH_UP_CHUNK` per tick (bukan `scan_recent` `span` blok); `scan_recent` tinggal jalur terakhir bila pruning point gagal |
+| X-9 | **SEBAGIAN** | kursor orphan (balasan kosong + jarak `virtual_daa_score` vs `daa_score` kursor > `L1_ORPHAN_DAA`, default 600) terdeteksi → rescan dari pruning point; rollback kredit yang sudah terlanjur di L2 untuk reorg lebih dalam dari `min_conf` belum ada |
+| B-5 | **SEBAGIAN** | premine 1,0 CEN ada di `0x9fE4…a6e0` (bukan kunci yang dipegang; alamat genesis); tidak dapat disapu tanpa kunci; backing L1 untuk suplai L2 tetap 0 → gerbang terbuka |
+
+**V4 live (chain 13371, 29 Des 2026):** `0xaD69E2ff5cf8516DB670452e8Ed0260d876D466d` (deploy tx
+`0x21113c6a…e198`, owner/relayer/signer = `0xE4FA…`, `0x84a7…`, `0x2AAa…`, maxPerDeposit 0,1 CEN,
+totalCap 1.000 CEN); pool didanai 0,06 CEN dari saldo L2 relayer (tx `0xb09122f6…0d0b`,
+`accountingOk()=true`); **V3 di-pause** (tx `0x593c47df…8d9c`, `paused()=true`); `BRIDGE_ADDRESS`
+di credstore VPS diarahkan ke V4 (backup `/root/relayer-prod.env.cred.bak-v3`), relayer restart
+`active`. Dana 0,06 CEN yang masih di V3 tidak punya jalur keluar (tanpa deposit baru) — dicatat
+sebagai dana terhenti di V3.
