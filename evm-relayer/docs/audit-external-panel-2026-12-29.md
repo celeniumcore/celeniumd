@@ -197,3 +197,26 @@ relayer↔signer.
   lolos verifier + kredit deposit tepat sekali; replay/tamper/chainId salah ditolak.
 - Total: 36 test V4 + 15 test SP1/V2 + 32 test Rust = **83 lulus**. Guest masih fixture,
   jadi bukan trustless; verdict mainnet tidak berubah.
+
+### 5k. Perbaikan temuan audit relayer (30 Des, malam)
+
+- Audit multi-model ciprouter (gpt-6-luna, solar-mini-4-5, qwen3.8-flash) menemukan
+  masalah nyata di relayer; yang diperbaiki:
+  - `exits --force` dihapus dan ditolak — tidak ada lagi bypass `paid_exits`/`pending_exits`.
+  - `exits` merekonsiliasi reorg L1 untuk semua deposit sebelum payout
+    (`reconcile_processed_reorg_all`); error rekonsiliasi/save = payout ditolak.
+  - Save write-ahead pending yang gagal membatalkan broadcast; save ganda setelah
+    broadcast dihapus.
+  - `block_canonical` fallback menangani blok tip (sink) dan menelusuri selected-parent
+    sampai DAA target sebelum menyatakan blok orphan.
+  - Total UTXO dan `wrap + fee` memakai aritmetika checked; `wei_to_pradha` menolak
+    dust/overflow (fail-closed, tidak memotong diam-diam).
+  - Sebelum alokasi nonce, deposit dicek ke `processedL1Tx` kontrak untuk mencegah
+    pengiriman ulang setelah eviction `processed`.
+  - `State::save` memakai optimistic version check `state_version`, menolak snapshot
+    basi; lock state tetap dipakai.
+- Test: Rust **35 passed**, V4 **36 passed**, SP1/V2 **15 passed** = **86 lulus**.
+- Deploy: binary SHA-256 `b5576d5422165a7b0115d8829ab7af7efdffc6e01fea37ad2174b03dd22f058d`
+  aktif di VPS, backup `.bak-20261230-auditfix`, `exits --force` ditolak di produksi.
+- **Tidak mengubah verdict:** RPC/trust root, guest fixture, audit pihak ketiga, dan
+  desentralisasi tetap belum terpenuhi.

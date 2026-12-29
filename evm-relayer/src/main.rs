@@ -262,10 +262,13 @@ fn main() {
         }
         "exits" => {
             // Baca ExitRequested di L2 yang sudah final, bayar sekali per exitId.
-            // pakai: exits [from_block] [--submit] [--force]
+            // pakai: exits [from_block] [--submit]
             let from_block: u64 = args.iter().skip(1).find_map(|a| a.parse().ok()).unwrap_or(0);
             let submit = args.iter().any(|a| a == "--submit");
-            let force = args.iter().any(|a| a == "--force");
+            if args.iter().any(|a| a == "--force") {
+                println!("--force sudah dihapus: payout yang sudah paid/pending tidak boleh dilewati proteksi");
+                return;
+            }
             let cfg = config_from_env().expect("config");
             let evm = evm::EvmRpc::new(&cfg.evm_rpc);
             let topic = format!("0x{}", hex::encode(evm::keccak256(b"ExitRequested(address,uint256,bytes,uint64)")));
@@ -295,6 +298,24 @@ fn main() {
                     Ok(s) => s,
                     Err(e) => { println!("state db error: {e}"); return; }
                 };
+                // X-9: segarkan pemeriksaan reorg L1 untuk SEMUA deposit sebelum payout.
+                // State daemon bisa belum memeriksa deposit yang baru orphan; CLI tidak
+                // boleh membayar exit berdasarkan daftar orphan yang basi.
+                match relayer::reconcile_processed_reorg_all(&l1, &mut st).await {
+                    Ok(n) => {
+                        if n > 0 {
+                            println!("CRITICAL: {n} deposit L1 baru terdeteksi ORPHAN saat cek exit");
+                        }
+                        if let Err(e) = st.save(&cfg.state_path) {
+                            println!("CRITICAL: gagal menyimpan hasil cek reorg: {e} — payout exit ditolak");
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        println!("CRITICAL: cek reorg L1 gagal: {e} — payout exit ditolak (fail-closed)");
+                        return;
+                    }
+                }
                 // X-9: reorg L1 dalam sudah membuat deposit credited orphan. Jangan bayar
                 // exit baru sampai operator merekonsiliasi dampaknya (fail-closed).
                 if st.has_unresolved_orphans() {
@@ -311,7 +332,10 @@ fn main() {
                 let promoted = relayer::reconcile_pending_exits(&cfg, &l1, &mut st).await;
                 if promoted > 0 {
                     println!("{promoted} payout pending terkonfirmasi di L1 -> paid");
-                    let _ = st.save(&cfg.state_path);
+                    if let Err(e) = st.save(&cfg.state_path) {
+                        println!("CRITICAL: gagal menyimpan promosi pending: {e} — payout exit ditolak");
+                        return;
+                    }
                 }
                 for lg in &logs {
                     let data = lg["data"].as_str().unwrap_or("0x").trim_start_matches("0x");
@@ -320,15 +344,13 @@ fn main() {
                         println!("log tidak ter-decode");
                         continue;
                     };
-                    if st.paid_exits.contains(&id) && !force {
+                    if st.paid_exits.contains(&id) {
                         println!("exit {id}: sudah dibayar, dilewati");
                         continue;
                     }
                     if let Some(p) = st.pending_exits.iter().find(|p| p.id == id) {
-                        if !force {
-                            println!("exit {id}: payout PENDING (txid {}), dilewati — verifikasi di L1 dulu", p.txid);
-                            continue;
-                        }
+                        println!("exit {id}: payout PENDING (txid {}), dilewati — verifikasi di L1 dulu", p.txid);
+                        continue;
                     }
                     // Fase C-lite: payout hanya sah bila blok exit tercakup anchor DA yang
                     // sudah dikirim ke L1 DAN hash/stateRoot anchor itu masih cocok dengan
@@ -371,17 +393,19 @@ fn main() {
                         println!("exit {id}: amount {amount} -> GAGAL, saldo L1 kosong");
                         continue;
                     }
-                    // Kontrak L2 memakai wei; L1 memakai pradha. Bagi dulu sebelum menyusun payout,
-                    // kalau tidak relayer mencoba membayar 1e10x lipat dan selalu gagal saldo.
-                    let amount_pradha = (amount / 10_000_000_000) as u64;
-                    let dust = amount % 10_000_000_000;
-                    if dust != 0 {
-                        println!("exit {id}: PERINGATAN sisa {dust} wei (di bawah 1 pradha) hangus");
-                    }
-                    if amount_pradha == 0 {
-                        println!("exit {id}: amount {amount} wei terlalu kecil untuk L1");
-                        continue;
-                    }
+                    // Kontrak L2 memakai wei; L1 memakai pradha. Tolak amount yang
+                    // tidak habis dibagi 1 pradha: jangan memotong dust diam-diam.
+                    let amount_pradha = match l1::wei_to_pradha(amount) {
+                        Ok(a) if a > 0 => a,
+                        Ok(_) => {
+                            println!("exit {id}: amount {amount} wei terlalu kecil untuk L1");
+                            continue;
+                        }
+                        Err(e) => {
+                            println!("exit {id}: amount tidak valid: {e} — payout ditolak");
+                            continue;
+                        }
+                    };
                     let rec = payload::ExitReceipt { exit_id: id, amount: amount_pradha, l2_txid, l1_address: l1addr.clone() };
                     match l1::L1::build_entry_tx(&utxos, &dest, &our, amount_pradha, 0, rec.encode(), &sk, l1_network()) {
                         Ok((tx, id_tx)) => {
@@ -392,14 +416,16 @@ fn main() {
                                 // dan entri pending sengaja TIDAK diulang otomatis (anti dobel bayar).
                                 st.pending_exits.retain(|p| p.id != id);
                                 st.pending_exits.push(relayer::PendingExit { id, txid: format!("{id_tx}") });
-                                let _ = st.save(&cfg.state_path);
+                                if let Err(e) = st.save(&cfg.state_path) {
+                                    println!("CRITICAL: gagal menyimpan payout pending: {e} — TIDAK dibroadcast");
+                                    continue;
+                                }
                                 match l1.submit(&tx).await {
                                     Ok(h) => {
                                         // C-3: JANGAN tandai paid di sini. Submit Ok != diterima rantai.
                                         // Entri tetap pending; reconcile_pending_exits memindahkan ke
                                         // paid setelah tx payout terlihat di UTXO set L1.
                                         println!("  terkirim ke L1: {h}; menunggu terlihat di UTXO set L1 sebelum paid");
-                                        let _ = st.save(&cfg.state_path);
                                     }
                                     Err(e) => println!(
                                         "  submit GAGAL: {e} — exit {id} tetap PENDING (txid {id_tx}); cek L1 dulu, jangan ulang otomatis"
@@ -576,7 +602,7 @@ fn main() {
                     Ok((tx, _id)) => {
                         println!("split {total} pradha -> 2 x ~{half}");
                         match l1.submit(&tx).await {
-                            Ok(_) => println!("terkirim; tunggu 1 blok lalu exits --submit --force"),
+                            Ok(_) => println!("terkirim; tunggu 1 blok lalu exits --submit"),
                             Err(e) => println!("submit gagal: {e}"),
                         }
                     }

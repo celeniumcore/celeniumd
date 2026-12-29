@@ -35,6 +35,23 @@ use celenium_wrpc_client::prelude::{NetworkId, NetworkType};
 use celenium_wrpc_client::{CeleniumRpcClient, WrpcEncoding};
 use std::time::Duration;
 
+/// 1 CEN = 1e8 pradha; L2 memakai wei 18 desimal, jadi 1 pradha = 1e10 wei.
+pub const WEI_PER_PRADHA: u128 = 10_000_000_000;
+
+/// Konversi amount native L2 (wei) ke satuan L1 (pradha). Menolak dust yang
+/// tidak habis dibagi 1 pradha: memotong diam-diam berarti pengguna rugi dan
+/// payout tidak lagi sama dengan yang dibakar di L2.
+pub fn wei_to_pradha(amount: u128) -> L1Result<u64> {
+    if amount % WEI_PER_PRADHA != 0 {
+        return Err(format!(
+            "amount {amount} wei tidak kelipatan 1 pradha (sisa {} wei)",
+            amount % WEI_PER_PRADHA
+        ));
+    }
+    u64::try_from(amount / WEI_PER_PRADHA)
+        .map_err(|_| format!("amount {amount} wei melebihi batas u64 pradha"))
+}
+
 /// Batas input per tx; mass naik per input sehingga tx 100+ input ditolak node.
 const MAX_INPUTS: usize = 40;
 
@@ -266,11 +283,43 @@ impl L1 {
                 if let Some(v) = b.verbose_data {
                     return Ok(Some(v.is_chain_block));
                 }
-                // Fallback bila verbose_data tidak dikirim: blok yang sudah punya
-                // keturunan di rantai virtual pasti kanonik; blok orphan membalas kosong.
+                // Fallback bila verbose_data tidak dikirim: blok dengan keturunan pasti
+                // kanonik. Blok TIP (sink) juga kanonik walau added_since kosong; tanpa
+                // cek ini tip yang sehat salah dianggap orphan dan memblokir exit.
                 match self.added_since(hash).await {
                     Ok(a) if !a.is_empty() => Ok(Some(true)),
-                    Ok(_) => Ok(Some(false)),
+                    Ok(_) => {
+                        let info = self.dag_info().await?;
+                        let sink = Hash::from_slice(&info.sink.as_bytes());
+                        if sink == hash {
+                            return Ok(Some(true));
+                        }
+                        // Telusuri selected-parent dari sink sampai DAA target.
+                        let target_daa = b.header.daa_score;
+                        let mut cur = sink;
+                        for _ in 0..10_000 {
+                            let cb = self.call(|c| async move { c.get_block(cur, false).await }).await?;
+                            if cb.header.daa_score < target_daa {
+                                return Ok(Some(false));
+                            }
+                            let parent = cb
+                                .header
+                                .parents_by_level
+                                .first()
+                                .and_then(|level| level.first())
+                                .copied();
+                            match parent {
+                                Some(p) if p != Hash::default() && p != cur => {
+                                    if p == hash {
+                                        return Ok(Some(true));
+                                    }
+                                    cur = p;
+                                }
+                                _ => return Ok(Some(false)),
+                            }
+                        }
+                        Ok(None)
+                    }
                     Err(_) => Ok(None),
                 }
             }
@@ -371,7 +420,9 @@ impl L1 {
             let mut picked: Vec<(TransactionOutpoint, UtxoEntry)> = Vec::new();
             let mut total = 0u64;
             for u in sorted {
-                total += u.1.amount;
+                total = total
+                    .checked_add(u.1.amount)
+                    .ok_or_else(|| format!("overflow total UTXO pada input {}", u.0.transaction_id))?;
                 picked.push(u);
                 // Jangan berhenti saat nominal sudah cukup: storage mass CEN = Σ(1e12/nilai output),
                 // jadi kembalian kecil (mis. 0,48M) sendirian menyumbang >2 juta mass dan tx ditolak.
@@ -380,10 +431,15 @@ impl L1 {
                     break;
                 }
             }
-            if total < wrap_amount + fee {
+            let needed = wrap_amount
+                .checked_add(fee)
+                .ok_or_else(|| format!("overflow wrap {wrap_amount} + fee {fee}"))?;
+            if total < needed {
                 return Err(format!("saldo {} < wrap {} + fee {}", total, wrap_amount, fee));
             }
-            let change = total - wrap_amount - fee;
+            let change = total
+                .checked_sub(needed)
+                .ok_or_else(|| "underflow kembalian".to_string())?;
             let mut outputs = vec![TransactionOutput::new(wrap_amount, dest_spk.clone())];
             // Sisa receh (<1000 pradha) jangan dijadikan output: node menghitung storage mass
             // dari nilai output dan menolak tx (terbukti: "storage mass of 500031"). Sisa itu
@@ -631,5 +687,48 @@ mod tests {
         let payload = Deposit { l2_chain_id: 1337, amount: 400, l2_address: [3u8; 20] }.encode();
         let r = L1::build_entry_tx(&utxos, &dest, &our, 400, 1_000, payload, &sk, NetworkType::Simnet);
         assert!(r.is_err());
+    }
+
+    #[test]
+    fn wei_to_pradha_menolak_dust_dan_overflow() {
+        assert_eq!(wei_to_pradha(50_000_000_000_000_000).unwrap(), 5_000_000);
+        assert!(wei_to_pradha(1).is_err(), "1 wei dust harus ditolak");
+        assert!(wei_to_pradha(50_000_000_000_000_001).unwrap_err().contains("tidak kelipatan"));
+        assert!(wei_to_pradha(u128::MAX).is_err(), "melebihi u64 pradha harus ditolak");
+    }
+
+    #[test]
+    fn build_spk_tx_menolak_overflow_utxo() {
+        let sk = secp256k1::SecretKey::from_slice(&[0x42u8; 32]).unwrap();
+        let our = address_from_key(&sk, NetworkType::Mainnet);
+        let dest = Address::new(Prefix::Mainnet, Version::PubKey, &[2u8; 32]);
+        let utxos = vec![
+            (TransactionOutpoint::new(Hash::from_slice(&[7u8; 32]), 0), dummy_entry(u64::MAX)),
+            (TransactionOutpoint::new(Hash::from_slice(&[8u8; 32]), 0), dummy_entry(1)),
+        ];
+        let r = L1::build_spk_tx(
+            &utxos,
+            &celenium_txscript::pay_to_address_script(&dest),
+            &our,
+            1,
+            1_000,
+            vec![],
+            &sk,
+            NetworkType::Mainnet,
+        );
+        assert!(r.unwrap_err().contains("overflow"), "jumlah UTXO overflow harus error, bukan wrap");
+
+        let one = vec![(TransactionOutpoint::new(Hash::from_slice(&[7u8; 32]), 0), dummy_entry(u64::MAX))];
+        let r2 = L1::build_spk_tx(
+            &one,
+            &celenium_txscript::pay_to_address_script(&dest),
+            &our,
+            u64::MAX,
+            1,
+            vec![],
+            &sk,
+            NetworkType::Mainnet,
+        );
+        assert!(r2.unwrap_err().contains("overflow"), "wrap + fee overflow harus error");
     }
 }

@@ -324,3 +324,34 @@ Bukti eksekusi (terverifikasi di VPS):
 - **Batas jujur tetap:** guest masih memakai input fixture, jadi integrasi ini
   membuktikan pipeline verifier + kontrak bekerja, belum trustless. Payout produksi
   tetap memakai gerbang anchor C-lite.
+
+## Addendum 30 Des 2026 (malam) — perbaikan temuan audit relayer
+
+- **`exits --force` dihapus:** flag ditolak eksplisit; payout yang sudah `paid` atau
+  masih `pending` tidak bisa dilewati, menutup jalur payout ganda.
+- **Gate exit fail-closed:** `exits` menjalankan rekonsiliasi reorg L1 untuk **semua**
+  deposit (`reconcile_processed_reorg_all`) sebelum membuka payout; error RPC atau
+  state yang gagal disimpan menghentikan payout. Error `State::save` sebelum broadcast
+  pending kini membatalkan tx, bukan diabaikan; save setelah broadcast dihapus karena
+  pending sudah tersimpan sebelumnya.
+- **`block_canonical` fallback:** blok tip (sink) dikenali kanonik meski `added_since`
+  kosong; blok lain ditelusuri lewat selected-parent sampai DAA target (batas 10.000
+  blok) sebelum dinyatakan orphan.
+- **Aritmetika & satuan:** total UTXO serta `wrap + fee` memakai `checked_add`/
+  `checked_sub`; konversi `wei_to_pradha` menolak dust yang tidak habis dibagi 1
+  pradha dan overflow u64 alih-alih memotong diam-diam.
+- **Dedupe deposit:** sebelum alokasi nonce, relayer mengecek `processedL1Tx` di
+  kontrak, jadi deposit yang txid-nya sudah dipangkas dari state lokal tidak dikirim
+  ulang hanya untuk revert replay.
+- **Persistensi state:** `State::save` menolak snapshot basi lewat `state_version`
+  (optimistic check di dalam transaksi tulis), menutup kemungkinan penulis tanpa lock
+  menghapus `paid_exits`/`pending_exits`; lock state tetap dipertahankan.
+- **Test:** `cargo test --lib` → **35 passed** (termasuk test baru `wei_to_pradha`,
+  overflow UTXO, dan state basi); Foundry V4 36 passed; SP1/V2 15 passed; total
+  **86 test lulus**.
+- **Deploy produksi:** binary `b5576d5422165a7b0115d8829ab7af7efdffc6e01fea37ad2174b03dd22f058d`
+  di `/opt/celenium-l2/`; service `celenium-l2-relayer-prod` aktif; backup binary + DB
+  `.bak-20261230-auditfix`; `exits --force` ditolak pada binary produksi.
+- **Batas jujur tetap:** perbaikan ini menutup temuan kode relayer, bukan trust root
+  RPC/proof; guest Groth16 masih fixture, audit pihak ketiga dan desentralisasi
+  sequencer/signer belum ada. **Verdict tetap BELUM layak mainnet.**

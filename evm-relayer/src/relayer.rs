@@ -103,6 +103,10 @@ pub struct State {
     /// kursor rotasi pemeriksaan kanonik deposit (indeks kecil, dipersist di meta)
     #[serde(default)]
     pub reorg_check_cursor: usize,
+    /// versi baris state untuk optimistic concurrency: save menolak snapshot basi
+    /// (mis. dua penulis tanpa lock) supaya paid_exits/processed tidak terhapus.
+    #[serde(default)]
+    pub version: i64,
 }
 
 impl State {
@@ -166,7 +170,9 @@ impl State {
                     if let Ok(old) = serde_json::from_str::<State>(&s) {
                         println!("migrasi state dari {legacy}");
                         st = old;
-                        let _ = st.save(path);
+                        if let Err(e) = st.save(path) {
+                            return Err(format!("migrasi state gagal disimpan: {e}"));
+                        }
                     }
                 }
             }
@@ -185,6 +191,7 @@ impl State {
                 "last_sink" => st.last_sink = v,
                 "last_anchor" => st.last_anchor = v.parse().unwrap_or(0),
                 "reorg_check_cursor" => st.reorg_check_cursor = v.parse().unwrap_or(0),
+                "state_version" => st.version = v.parse().unwrap_or(0),
                 _ => {}
             }
         }
@@ -226,9 +233,22 @@ impl State {
         Ok(st)
     }
 
-    pub fn save(&self, path: &str) -> Result<(), String> {
+    pub fn save(&mut self, path: &str) -> Result<(), String> {
         let mut c = open_db(path)?;
         let tx = c.transaction().map_err(|e| e.to_string())?;
+        // Cek versi di dalam transaksi tulis: penulis lain yang tidak memakai lock
+        // (atau snapshot lama) tidak boleh menimpa state yang lebih baru.
+        let current: i64 = tx
+            .query_row("SELECT v FROM meta WHERE k = 'state_version'", [], |r| r.get::<_, String>(0))
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        if current != self.version {
+            return Err(format!(
+                "state basi: versi DB {current} != versi dimuat {} — muat ulang state sebelum save",
+                self.version
+            ));
+        }
         tx.execute("DELETE FROM processed", []).map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM processed_deposits", []).map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM paid_exits", []).map_err(|e| e.to_string())?;
@@ -262,11 +282,13 @@ impl State {
             ("last_sink", self.last_sink.clone()),
             ("last_anchor", self.last_anchor.to_string()),
             ("reorg_check_cursor", self.reorg_check_cursor.to_string()),
+            ("state_version", (self.version + 1).to_string()),
         ] {
             tx.execute("INSERT INTO meta(k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v", rusqlite::params![k, v])
                 .map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
+        self.version += 1;
         Ok(())
     }
 }
@@ -486,6 +508,15 @@ async fn relay_found(cfg: &Config, evm: &EvmRpc, found: Vec<FoundDeposit>, state
             eprintln!("deposit {key} diabaikan: l2_chain_id {} != rantai {}", dep.l2_chain_id, cfg.l2_chain_id);
             continue;
         }
+        // State lokal bisa sudah memangkas txid lama (processed > 10.000); kontrak
+        // adalah sumber kebenaran dedupe. Cek dulu supaya deposit yang pernah
+        // dikreditkan tidak dikirim ulang hanya untuk revert "replay".
+        if evm.processed_l1_tx(&cfg.bridge, &txid.as_bytes()).await.unwrap_or(false) {
+            println!("deposit {key} sudah tercatat di kontrak — ditandai selesai");
+            state.processed.push(key.clone());
+            state.record_deposit(&key, &block_key, daa_score);
+            continue;
+        }
         let nonce = match evm.alloc(nm).await {
             Ok(x) => x,
             Err(e) => {
@@ -545,14 +576,23 @@ async fn relay_found(cfg: &Config, evm: &EvmRpc, found: Vec<FoundDeposit>, state
 /// X-9: periksa ulang blok asal deposit yang sudah dikreditkan, satu batch kecil per tick.
 /// Blok yang tidak lagi ada di selected chain L1 ditandai orphan; pemanggil wajib fail-closed.
 /// Deposit lama tanpa catatan blok tidak bisa diverifikasi dan dibiarkan lewat.
-async fn reconcile_processed_reorg(l1: &L1, state: &mut State) -> Result<usize, String> {
-    const BATCH: usize = 20;
+pub async fn reconcile_processed_reorg(l1: &L1, state: &mut State) -> Result<usize, String> {
+    reconcile_processed_reorg_limit(l1, state, 20).await
+}
+
+/// Versi CLI exits: periksa SEMUA deposit tercatat sebelum membuka gerbang payout,
+/// supaya orphan yang belum tersentuh rotasi batch tetap menahan payout.
+pub async fn reconcile_processed_reorg_all(l1: &L1, state: &mut State) -> Result<usize, String> {
+    reconcile_processed_reorg_limit(l1, state, usize::MAX).await
+}
+
+async fn reconcile_processed_reorg_limit(l1: &L1, state: &mut State, limit: usize) -> Result<usize, String> {
     let total = state.deposits.len();
     if total == 0 {
         return Ok(0);
     }
     let start = state.reorg_check_cursor % total;
-    let count = total.min(BATCH);
+    let count = total.min(limit.max(1));
     let mut checks = Vec::new();
     for i in 0..count {
         let d = &state.deposits[(start + i) % total];
@@ -973,6 +1013,26 @@ mod tests {
         assert_eq!(back.anchors, st.anchors);
         assert_eq!(back.deposits, st.deposits);
         assert_eq!(back.reorg_check_cursor, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn state_save_menolak_snapshot_basi() {
+        let dir = std::env::temp_dir().join(format!("relayer-state-basi-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.db");
+        let p = path.to_str().unwrap();
+        let mut a = State::default();
+        a.save(p).unwrap();
+        let mut b = State::load(p).unwrap();
+        a.last_anchor = 1;
+        a.save(p).unwrap();
+        b.last_anchor = 2;
+        let err = b.save(p).expect_err("snapshot basi harus ditolak");
+        assert!(err.contains("state basi"), "pesan error: {err}");
+        let c = State::load(p).unwrap();
+        assert_eq!(c.last_anchor, 1, "state baru tidak boleh tertimpa snapshot basi");
+        assert_eq!(c.version, 2, "versi naik sekali per save sukses");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
