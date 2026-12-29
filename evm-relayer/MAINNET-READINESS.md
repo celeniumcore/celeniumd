@@ -1,4 +1,4 @@
-# Kesiap-mainnet L2 CEN — status nyata (29 Des 2026)
+# Kesiap-mainnet L2 CEN — status nyata (29 Des 2026, revisi 2)
 
 Dokumen ini mencatat apa yang **sudah terbukti dengan bukti**, apa yang **belum**, dan gerbang
 yang harus hijau sebelum CEN L2 dipakai orang lain. Tidak ada klaim tanpa perintah/output.
@@ -8,7 +8,7 @@ yang harus hijau sebelum CEN L2 dipakai orang lain. Tidak ada klaim tanpa perint
 | Item | Nilai |
 |---|---|
 | Chain ID | 13371 (`0x343b`) — RPC `https://celenium.web.id/rpc` |
-| Block (29 Des) | 345.606 |
+| Block (29 Des) | 350.100+ |
 | Bridge aktif | CeleniumBridgeV3 `0xbAd110112C97d6A3Fd577aB0F041CedFD5783483` (cutover 15 Des 2026) |
 | Owner | `0xE4FA7CB8D41c1Df97dde76CC7eB5aaA7A54046a3` (kunci offline `~/.celenium-keys/l2-owner.key`) |
 | Relayer | `0x84a7bDff7aC5591C3Bfd6bfA8ebd19cd4f9F3527` |
@@ -17,8 +17,11 @@ yang harus hijau sebelum CEN L2 dipakai orang lain. Tidak ada klaim tanpa perint
 | totalLocked / fundedTotal | 0 / 0,06 CEN (6e16 wei) |
 | maxPerDeposit / totalCap | 0,1 CEN / 1.000 CEN |
 | exitNonce | 1 |
+| Bridge lama `0x22aa…99A9` | `paused=true` (tx `0xaf9e0457…`, 29 Des) |
 
 > Verdict (`docs/trust-root.md`): EVM L2 = **public testnet yang sehat, belum mainnet**.
+> Mekanisme aktif = bridge V3 2-dari-2 + payout L1 manual; jalur ZK (V2 `depositWithProof`)
+> tidak pernah deploy dan dihentikan — lihat `docs/audit-bridge-v3-non-zk-2026-12-29.md`.
 
 ## Sudah terbukti
 
@@ -26,26 +29,30 @@ yang harus hijau sebelum CEN L2 dipakai orang lain. Tidak ada klaim tanpa perint
 |---|---|
 | Deposit L1→L2 2-dari-2 | relayer + signer EIP-712; loop E2E penuh di V3 (15 Des 2026) |
 | Exit L2→L1 | `requestExit` → payout L1 ke penerima; idempotensi `paid_exits` |
-| Anchor DA L2→L1 | payload `Anchor` + `last_anchor`; `ANCHOR_EVERY=100` |
+| Anchor DA L2→L1 | payload `Anchor` + `last_anchor`; 29 Des blok 350.100 terkirim `10baaf1c…` |
 | Covenant pool L1 | P2SH `c29e3c49` live; menolak spend nakal |
 | Failover sequencer (g4a) | 28 Des: stop sequencer VPS → 45 dtk → WSL ambil alih |
 | Explorer (g4c) | `https://celenium.web.id/explorer` (14 Des) |
 | readiness.html (g5) | `https://celenium.web.id/readiness.html` (15 Des) |
 | Preflight | `scripts/preflight-mainnet.sh` hijau untuk genesis prod |
+| Tambalan audit 29 Des | state DB ber-lock + reload per tick, replay check `processedL1Tx`, filter `l2_chain_id`, peringatan debu; 56 test lulus (`cargo test -p celenium-evm-relayer`) |
 
 ## Gerbang tersisa (29 Des 2026)
 
 | Gerbang | Status | Catatan |
 |---|---|---|
-| Fase A — verifikasi bukti L1 di kontrak | BELUM | Verifikasi PoW kHeavyHash di Solidity tidak praktis (rank matriks f64 + DAA DAG) → jalur bukti SP1 (`depositWithProof`, test lokal 7/7, belum deploy). Lihat `docs/fase-a-c-plan.md`. |
+| Fase A — verifikasi bukti L1 di kontrak | BELUM (keputusan owner: tidak dilanjut) | Verifikasi PoW di Solidity tidak praktis → jalur SP1 (`depositWithProof`) ditinggalkan; diganti V3 2-dari-2. Lihat `docs/audit-bridge-v3-non-zk-2026-12-29.md`. |
 | Fase C — payout L2→L1 hanya untuk exit di state root L2 yang di-anchor | BELUM | — |
-| Fase B — pemisahan peran kunci | SELESAI | V3 2-dari-2; owner/relayer/signer = 3 alamat berbeda |
-| Bukti Groth16 SP1 | BELUM | 29 Des: prove crash di WSL (5,9 GB RAM + 31 GB swap → proses mati, log 0 B, WSL reboot). Butuh mesin ≥16–32 GB RAM. |
+| Fase B — pemisahan peran kunci | SEBAGIAN | V3: owner/relayer/signer = 3 alamat berbeda, tetapi relayer & signer satu host + satu credstore (temuan B-2 audit). |
+| Bukti Groth16 SP1 | DIHENTIKAN | 29 Des: prove crash di WSL; jalur ZK ditinggalkan. |
 | Audit pihak ketiga | BELUM | eksternal (aktor: owner); fuzz/invariant internal bukan pengganti |
 | Kunci relayer tidak di disk polos | SEBAGIAN | 29 Des: systemd credential terenkripsi (`/etc/credstore.encrypted/relayer-prod.env.cred` + `LoadCredentialEncrypted`), plaintext di-`shred`. Bukan KMS/HSM. |
 | Sequencer/finality publik | SEBAGIAN | failover kedua ada (g4a); model multi-sequencer + finality belum disepakati |
-| Anchor DA hidup | GANGGUAN | sejak 28 Des 20:58 UTC log: "anchor gagal: saldo L1 kosong untuk anchor" (retry 1 jam) |
+| Anchor DA hidup | HIJAU (29 Des) | saldo L1 relayer diisi 0,5 CEN dari faucet (`5a9ac977…`); anchor blok 350.100 terkirim `10baaf1c…` |
+| Saldo L1 relayer cukup untuk payout exit | HIJAU (29 Des) | 0,5 CEN (1 UTXO; perlu split sebelum payout exit — `cel-spend split mainnet`) |
+| Exit payout otomatis | BELUM | masih manual via `cel-spend exits --submit` (temuan B-4) |
 | Keputusan dana kontrak lama (g2a) | SELESAI | Opsi A (29 Des) — `docs/stranded-funds-decision.md` |
+| Liveness L1 (produksi blok) | PERHATIAN | 29 Des: blok L1 datang berketak-ketak (jeda menit) dengan 1 worker ±97 kH/s; perlu dipantau sebelum mainnet |
 
 Catatan operasional 29 Des: unit legacy `celenium-l2-relayer.service` (config chain 13370) yang
 crash-loop dihentikan; unit prod `celenium-l2-relayer-prod.service` tetap aktif.
@@ -71,6 +78,7 @@ ANCHOR_EVERY=100 ANCHOR_CONFIRMATIONS=12 celenium-evm-relayer run
 
 - Konsensus L2 masih sequencer tunggal + failover manual; mainnet publik butuh model sequencer +
   finality yang disepakati.
-- Fase A–C belum ada; tanpa itu bridge = trust root relayer/owner.
+- Fase A–C belum ada; tanpa itu bridge = trust root relayer/owner (2-dari-2, bukan trustless).
+- L1 block production 29 Des tidak stabil (jeda menit); ini gerbang liveness nyata, bukan soal kode.
 - Status di atas diverifikasi lewat `eth_call`/`eth_getCode` ke RPC publik dan log systemd VPS,
   29 Des 2026.

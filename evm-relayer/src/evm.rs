@@ -434,6 +434,24 @@ impl EvmRpc {
         Ok(arr.clone())
     }
 
+    /// eth_call `processedL1Tx(bytes32)` di bridge: apakah txid L1 ini sudah dikreditkan?
+    /// Dipakai untuk membedakan revert "replay" (sudah selesai) dari kegagalan lain.
+    pub async fn processed_l1_tx(&self, bridge: &[u8; 20], l1_txid: &[u8; 32]) -> Result<bool, String> {
+        let mut data = keccak256(b"processedL1Tx(bytes32)")[..4].to_vec();
+        data.extend_from_slice(l1_txid);
+        let v = self
+            .call(
+                "eth_call",
+                serde_json::json!([{
+                    "to": format!("0x{}", hex::encode(bridge)),
+                    "data": format!("0x{}", hex::encode(&data))
+                }, "latest"]),
+            )
+            .await?;
+        let s = v.as_str().ok_or("processedL1Tx: bukan string")?.trim_start_matches("0x");
+        Ok(s.chars().last().map(|c| c == '1').unwrap_or(false))
+    }
+
     /// eth_call balanceOf(address) ke kontrak token/jembatan -> saldo (u128 rendah)
     pub async fn balance_of(&self, token: &[u8; 20], who: &[u8; 20]) -> Result<u128, String> {
         let mut data = keccak256(b"balanceOf(address)")[..4].to_vec();

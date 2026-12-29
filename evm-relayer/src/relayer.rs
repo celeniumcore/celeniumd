@@ -148,6 +148,25 @@ fn open_db(path: &str) -> Result<rusqlite::Connection, String> {
     Ok(c)
 }
 
+/// Kunci eksklusif antar-proses untuk state DB: pemegang lock = satu-satunya penulis.
+///
+/// Kenapa: `State::save` menulis ulang seluruh tabel dari snapshot in-memory. CLI `exits`
+/// dan loop `run` sama-sama memuat State; tanpa kunci, save dari snapshot lama menghapus
+/// baris yang baru ditulis proses lain (paid_exits hilang -> risiko dobel bayar,
+/// processed hilang -> deposit diulang dan macet di revert "replay").
+pub struct StateLock {
+    _file: std::fs::File,
+}
+
+pub fn lock_state(path: &str) -> Result<StateLock, String> {
+    let lp = format!("{path}.lock");
+    let file =
+        std::fs::OpenOptions::new().create(true).write(true).open(&lp).map_err(|e| format!("buka lock {lp}: {e}"))?;
+    // File::lock() = flock(LOCK_EX) blocking (Rust >= 1.89).
+    file.lock().map_err(|e| format!("lock {lp}: {e}"))?;
+    Ok(StateLock { _file: file })
+}
+
 fn collect_strings(c: &rusqlite::Connection, sql: &str) -> Result<Vec<String>, String> {
     let mut q = c.prepare(sql).map_err(|e| e.to_string())?;
     let rows = q.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
@@ -250,6 +269,12 @@ async fn relay_found(cfg: &Config, evm: &EvmRpc, found: Vec<(Hash, Deposit)>, st
         if state.processed.contains(&key) {
             continue;
         }
+        // Payload L1 membawa chain id tujuan; deposit untuk rantai lain tidak boleh dikreditkan
+        // di sini (mencegah cross-chain replay bila kelak ada >1 L2 dengan bridge sama).
+        if dep.l2_chain_id != cfg.l2_chain_id {
+            eprintln!("deposit {key} diabaikan: l2_chain_id {} != rantai {}", dep.l2_chain_id, cfg.l2_chain_id);
+            continue;
+        }
         let nonce = match evm.alloc(nm).await {
             Ok(x) => x,
             Err(e) => {
@@ -271,6 +296,15 @@ async fn relay_found(cfg: &Config, evm: &EvmRpc, found: Vec<(Hash, Deposit)>, st
                 n += 1;
             }
             Err(e) => {
+                // Revert bisa berarti txid ini sudah pernah dikreditkan (state lokal hilang
+                // setelah crash). Cek kontrak: kalau processedL1Tx true, anggap selesai supaya
+                // kursor maju, bukan gagal berulang tiap tick.
+                if e.contains("revert") && evm.processed_l1_tx(&cfg.bridge, &txid.as_bytes()).await.unwrap_or(false) {
+                    println!("deposit {key} sudah tercatat di kontrak (replay) — ditandai selesai");
+                    state.processed.push(key);
+                    n += 1;
+                    continue;
+                }
                 eprintln!("deposit {} GAGAL: {e}", key);
                 nm.invalidate(); // baca ulang pending dari node sebelum mencoba lagi
                 failed = true;
@@ -339,23 +373,34 @@ pub async fn run(cfg: Config) -> Result<(), String> {
     if chain != cfg.l2_chain_id {
         return Err(format!("chain id L2 {chain} != config {}", cfg.l2_chain_id));
     }
-    let mut state = State::load(&cfg.state_path);
-    if !state.pending_exits.is_empty() {
-        for p in &state.pending_exits {
+    {
+        let st = State::load(&cfg.state_path);
+        for p in &st.pending_exits {
             eprintln!(
                 "PERINGATAN: exit {} punya payout yang belum terkonfirmasi (txid {}). Cek txid ini di L1 sebelum \
                  memproses exit tersebut lagi; entri tidak diulang otomatis untuk mencegah dobel bayar.",
                 p.id, p.txid
             );
         }
+        println!("relayer jalan: L1 {} | L2 chain {} | sink {} | anchor tiap {} blok", cfg.wrpc, chain, st.last_sink, cfg.anchor_every);
     }
-    println!("relayer jalan: L1 {} | L2 chain {} | sink {} | anchor tiap {} blok", cfg.wrpc, chain, state.last_sink, cfg.anchor_every);
     let mut anchor_blocked_until = std::time::Instant::now();
     let mut anchor_backoff_secs = 60u64;
     // Error tick beruntun (node mati, wRPC putus) diberi jeda bertingkat supaya log tidak
     // dibanjiri satu baris per 5 detik, tapi tetap dicoba lagi sampai pulih.
     let mut tick_backoff_secs = 5u64;
     loop {
+        // Satu penulis state: kunci dipegang selama tick + anchor, dan state dibaca ulang
+        // dari DB tiap putaran supaya tulisan CLI `exits` tidak tertimpa snapshot lama.
+        let state_lock = match lock_state(&cfg.state_path) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("state ter-kunci: {e} (dicoba lagi dalam {} ms)", cfg.poll_ms);
+                tokio::time::sleep(std::time::Duration::from_millis(cfg.poll_ms)).await;
+                continue;
+            }
+        };
+        let mut state = State::load(&cfg.state_path);
         // Tick yang menggantung (node lambat, respons raksasa) tidak boleh membekukan
         // relayer: setiap putaran dibatasi 180 detik lalu dicoba ulang.
         let tick_result = match tokio::time::timeout(std::time::Duration::from_secs(180), tick(&cfg, &l1, &evm, &mut state)).await {
@@ -395,6 +440,7 @@ pub async fn run(cfg: Config) -> Result<(), String> {
                 }
             }
         }
+        drop(state_lock);
         tokio::time::sleep(std::time::Duration::from_millis(cfg.poll_ms)).await;
     }
 }

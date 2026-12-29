@@ -275,6 +275,8 @@ fn main() {
                 }
                 let logs = evm.logs(from_block, safe, &cfg.bridge, &topic).await.expect("logs");
                 println!("exit final s/d blok {safe} dari {latest} ({confirmations} konfirmasi): {} log", logs.len());
+                // Kunci state selama baca-ubah-tulis supaya tidak balapan dengan loop service.
+                let _state_lock = relayer::lock_state(&cfg.state_path).expect("lock state");
                 let mut st = relayer::State::load(&cfg.state_path);
                 for lg in &logs {
                     let data = lg["data"].as_str().unwrap_or("0x").trim_start_matches("0x");
@@ -311,6 +313,10 @@ fn main() {
                     // Kontrak L2 memakai wei; L1 memakai pradha. Bagi dulu sebelum menyusun payout,
                     // kalau tidak relayer mencoba membayar 1e10x lipat dan selalu gagal saldo.
                     let amount_pradha = (amount / 10_000_000_000) as u64;
+                    let dust = amount % 10_000_000_000;
+                    if dust != 0 {
+                        println!("exit {id}: PERINGATAN sisa {dust} wei (di bawah 1 pradha) hangus");
+                    }
                     if amount_pradha == 0 {
                         println!("exit {id}: amount {amount} wei terlalu kecil untuk L1");
                         continue;
