@@ -1,6 +1,6 @@
 # Audit Mekanisme Pengganti ZK — Bridge V3 (2-dari-2 EIP-712) + Payout L1
 
-Tanggal: 29 Des 2026 (UTC) · Auditor: internal · Status: **selesai — 2 temuan operasional ditambal di VPS hari ini**
+Tanggal: 29 Des 2026 (UTC) · Auditor: internal · Status: **selesai — temuan operasional ditambal 29 Des; sisa temuan tercatat**
 
 ## 1. Mekanisme yang ditemukan (pengganti ZK)
 
@@ -36,20 +36,20 @@ wCEN), bukan jaminan suplai.
 |---|---|---|---|---|
 | A-1 | HIGH (ops) | `cel-spend` men-`source` `/opt/celenium-l2/relayer-prod.env` yang sudah di-shred → semua perintah cel-spend gagal setelah service di-stop | `test -f` → hilang | **DITAMBAL 29 Des**: decrypt `systemd-creds` ke process substitution; diuji `cel-spend utxo` OK |
 | A-2 | HIGH (ops) | `cel-spend` berakhir `exec "$BIN"` → trap `EXIT` tidak jalan → service relayer tetap mati setelah setiap spend (deposit berhenti) | `exec` mengganti shell; `systemctl is-active` = inactive pasca cel-spend | **DITAMBAL 29 Des**: jalankan sebagai child + `exit`; diuji → `active`, log "relayer jalan: …" |
-| B-1 | MEDIUM | Concurrency state DB: `State::save` DELETE+INSERT semua tabel dari snapshot in-memory; `run` memuat state sekali saat start lalu save tiap tick; CLI `exits` memuat/menulis snapshot sendiri. Hanya wrapper `cel-spend` (stop service) yang mencegah lost-update; CLI langsung = `paid_exits`/`pending_exits` terhapus → risiko dobel-bayar; `processed` hilang → deposit replay → revert "replay" → `last_sink` macet | `relayer.rs:63-85,109-131,141-149`; `main.rs:278,326-334` | BELUM |
+| B-1 | MEDIUM | Concurrency state DB: `State::save` DELETE+INSERT semua tabel dari snapshot in-memory; `run` memuat state sekali saat start lalu save tiap tick; CLI `exits` memuat/menulis snapshot sendiri. Hanya wrapper `cel-spend` (stop service) yang mencegah lost-update; CLI langsung = `paid_exits`/`pending_exits` terhapus → risiko dobel-bayar; `processed` hilang → deposit replay → revert "replay" → `last_sink` macet | `relayer.rs:63-85,109-131,141-149`; `main.rs:278,326-334` | **DITAMBAL di kode 29 Des**: `lock_state()` (flock), loop `run` kunci + `State::load` ulang tiap putaran, CLI `exits` ikut kunci; 56 test lulus. Deploy VPS menyusul. |
 | B-2 | MEDIUM | Kunci tunggal: `RELAYER_EVM_KEY` = alamat L1 `cen69:qpgwpcm6…79w43` (deposit + payout) = relayer L2; `SIGNER_EVM_KEY` di credential & host yang sama → "2-dari-2" tidak terkompartemen; kompromi host = semua | `cel-spend utxo` → alamat = `BRIDGE_L1_ADDRESS`; `main.rs:258`; `relayer.rs:170-193` | BELUM (desain) |
-| B-3 | MEDIUM (ops) | Saldo L1 0 UTXO → `anchor gagal: saldo L1 kosong untuk anchor` sejak 28 Des 20:58 UTC; payout exit juga mustahil sampai diisi | journal + `cel-spend utxo` (0 utxo) | BELUM (isi saldo) |
+| B-3 | MEDIUM (ops) | Saldo L1 0 UTXO → `anchor gagal: saldo L1 kosong untuk anchor` sejak 28 Des 20:58 UTC; payout exit juga mustahil sampai diisi | journal + `cel-spend utxo` (0 utxo) | **DITAMBAL 29 Des**: isi 0,5 CEN dari faucet (`5a9ac977…`), anchor blok 350.100 terkirim `10baaf1c…` |
 | B-4 | MEDIUM (ops) | Payout exit 100% manual; tidak ada timer/loop → exit user tidak terbayar tanpa operator | `main.rs:278-334`; `list-timers` → tidak ada | BELUM |
 | B-5 | MEDIUM | Suplai L2 tidak direkatkan ke lock L1: `l2/genesis-prod.json` premine 1,6 CEN (4 akun: 1,0 / 0,5 / 0,1 / 0) | `alloc` genesis | catatan klaim |
 | B-6 | LOW | Drift state: `exitNonce=1` (1 event) tapi `paid_exits=[1,2]` | eth_getLogs semua rentang; DB | periksa |
 | C-1 | LOW | `deposit` kirim ke `to` dengan 100k gas; receiver revert → deposit terkunci permanen (tak ada penerima alternatif/refund) | `CeleniumBridgeV3.sol:100-101` | — |
-| C-2 | LOW | `requestExit`: `amount` wei dipotong `/1e10` ke pradha (debu <1 pradha hilang); amount <1 pradha di-skip | `main.rs:313` | — |
+| C-2 | LOW | `requestExit`: `amount` wei dipotong `/1e10` ke pradha (debu <1 pradha hilang); amount <1 pradha di-skip | `main.rs:313` | **DITAMBAL**: peringatan sisa wei di CLI `exits` |
 | C-3 | LOW | `paid_exits` ditandai setelah submit Ok tanpa tunggu konfirmasi L1; tx drop = tercatat paid padahal belum | `main.rs:326-334` | — |
 | C-4 | LOW | `nonce` EIP-712 ditandatangani tapi tidak di-enforce kontrak (tak ada urutan); replay guard hanya `processedL1Tx` | `CeleniumBridgeV3.sol:92` | info |
 | C-5 | LOW | `ecrecover` tanpa cek low-s (malleability) — sudah tercatat 15 Des; impak nihil karena replay per txid | `CeleniumBridgeV3.sol:140-151` | info |
-| C-6 | LOW | relayer tidak memvalidasi `l2_chain_id` payload L1 → cross-chain replay bila kelak ada 2 L2 dengan bridge address sama | `l1.rs` entry | info |
+| C-6 | LOW | relayer tidak memvalidasi `l2_chain_id` payload L1 → cross-chain replay bila kelak ada 2 L2 dengan bridge address sama | `l1.rs` entry | **DITAMBAL**: deposit dengan `l2_chain_id` salah diabaikan |
 | C-7 | LOW | `exits` scan `from_block=0` satu panggilan `eth_getLogs`; RPC publik membatasi 100k blok (terbukti error) — aman hanya karena prod pakai RPC lokal | `main.rs` exits | info |
-| D-1 | INFO | `0x22aa…99A9` (bridge lama) masih `paused=false`, saldo 0,05 CEN, `totalLocked=0`, owner/relayer sama | `cast call` | saran: pause |
+| D-1 | INFO | `0x22aa…99A9` (bridge lama) masih `paused=false`, saldo 0,05 CEN, `totalLocked=0`, owner/relayer sama | `cast call` | **DONE 29 Des**: `setPaused(true)` tx `0xaf9e0457…`, `paused()=true` |
 
 ## 4. Yang diverifikasi benar (29 Des)
 
@@ -58,12 +58,21 @@ wCEN), bukan jaminan suplai.
 - `accountingOk()` true dengan invariant `balance + totalLocked == poolSeed + fundedTotal`.
 - DB `synchronous=FULL`, WAL (`relayer.rs:141-149`).
 - Setelah tambalan cel-spend: `sudo cel-spend utxo` → jalan, service kembali `active`, log `relayer jalan: L1 ws://127.0.0.1:27110 | L2 chain 13371 | sink b41f28df…`.
+- `cargo test -p celenium-evm-relayer` pasca-tambalan B-1/C-2/C-6: **56 passed, 0 failed** (24 + 32).
 
 ## 5. Rekomendasi prioritas
 
-1. Tambal B-1: satu penulis state (pindahkan `exits` ke loop service), atau lock (flock/SQLite) di binary, atau ubah save jadi upsert per-baris tanpa DELETE global + re-read.
+1. ~~Tambal B-1~~ (DONE di kode 29 Des: lock + reload; deploy menyusul).
 2. Pisahkan kunci: kunci L1 vault/payout beda dari `RELAYER_EVM_KEY`; signer EIP-712 di host/credential terpisah.
-3. Isi saldo L1 dompet relayer (`cen69:qpgwpcm6…`) supaya anchor + payout hidup.
+3. ~~Isi saldo L1 dompet relayer (`cen69:qpgwpcm6…`)~~ (DONE 29 Des: 0,5 CEN; anchor blok 350.100).
 4. Pemicu payout (timer/alarm) supaya `ExitRequested` tak menunggu tangan operator.
-5. Pause `0x22aa…99A9` (sisa 0,05 CEN) lewat owner; putuskan nasib 0,05 CEN.
-6. Perbaiki penanganan revert "replay" di `relay_deposit` (anggap sudah diproses → majukan kursor) supaya tidak bisa macet.
+5. ~~Pause `0x22aa…99A9`~~ (DONE 29 Des); putuskan nasib 0,05 CEN.
+6. ~~Perbaiki penanganan revert "replay"~~ (DONE di kode 29 Des: cek `processedL1Tx` on-chain).
+
+## 6. Tambahan pasca-audit (29 Des)
+
+- Replay tolerance: bila tx deposit revert, relayer mengecek `processedL1Tx(l1Txid)` on-chain; bila
+  sudah true, deposit ditandai selesai (kursor maju).
+- Unit legacy `celenium-l2-relayer` (chain 13370) dihentikan; unit prod aktif.
+- Saldo L1 relayer: 0,5 CEN dari faucet `cen69:qqh6qz…g90e6` (tx `5a9ac977…`, fee 9.128 pradha).
+- Anchor pulih: blok 350.100 terkirim `10baaf1c…`.
