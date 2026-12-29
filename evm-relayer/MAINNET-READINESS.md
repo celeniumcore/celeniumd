@@ -1,4 +1,4 @@
-# Kesiap-mainnet L2 CEN — status nyata (29 Des 2026, revisi 2)
+# Kesiap-mainnet L2 CEN — status nyata (30 Des 2026, revisi 3)
 
 Dokumen ini mencatat apa yang **sudah terbukti dengan bukti**, apa yang **belum**, dan gerbang
 yang harus hijau sebelum CEN L2 dipakai orang lain. Tidak ada klaim tanpa perintah/output.
@@ -8,16 +8,16 @@ yang harus hijau sebelum CEN L2 dipakai orang lain. Tidak ada klaim tanpa perint
 | Item | Nilai |
 |---|---|
 | Chain ID | 13371 (`0x343b`) — RPC `https://celenium.web.id/rpc` |
-| Block (29 Des) | 350.100+ |
-| Bridge aktif | CeleniumBridgeV3 `0xbAd110112C97d6A3Fd577aB0F041CedFD5783483` (cutover 15 Des 2026) |
+| Block (30 Des) | 382.495 (audit ulang) |
+| Bridge aktif | CeleniumBridgeV4 `0xaD69E2ff5cf8516DB670452e8Ed0260d876D466d` (V3 paused) |
 | Owner | `0xE4FA7CB8D41c1Df97dde76CC7eB5aaA7A54046a3` (kunci offline `~/.celenium-keys/l2-owner.key`) |
 | Relayer | `0x84a7bDff7aC5591C3Bfd6bfA8ebd19cd4f9F3527` |
 | Signer (EIP-712) | `0x2AAa046EC8c36eEd6c5f381CB5F72C66913AC0d1` — deposit 2-dari-2 |
 | paused / accountingOk | `false` / `true` |
 | totalLocked / fundedTotal | 0 / 0,06 CEN (6e16 wei) |
 | maxPerDeposit / totalCap | 0,1 CEN / 1.000 CEN |
-| exitNonce | 1 |
-| Bridge lama `0x22aa…99A9` | `paused=true` (tx `0xaf9e0457…`, 29 Des) |
+| exitNonce | 0 |
+| Bridge lama | V1 `0x22aa…99A9` paused; V3 `0xbAd110…3483` paused |
 
 > Verdict (`docs/trust-root.md`): EVM L2 = **public testnet yang sehat, belum mainnet**.
 > Mekanisme aktif = bridge V4 + payout L1 manual; jalur ZK (V2 `depositWithProof`)
@@ -293,3 +293,19 @@ Bukti eksekusi (terverifikasi di VPS):
 - **X-9/X-10 live:** binary `celenium-evm-relayer` SHA-256 `9cc2e5d9f57352c84b4833a0…`
   di-deploy ke `/opt/celenium-l2/`, service aktif; tabel `processed_deposits` terbentuk;
   backup binary + DB `.bak-20261230-x9` ada di VPS. 32 unit test lulus.
+
+## Addendum 30 Des 2026 — audit ulang + invariant V4
+
+- **Live (via `cast`, RPC prod):** chain 13371, blok 382.495; V4 `0xaD69…466d`
+  `paused=false`, `accountingOk=true`, `owner=0xE4FA…`, `relayer=0x84a7…`,
+  `signer=0x2AAa…`, `totalLocked=0`, `fundedTotal=0,06 CEN`, saldo pool `0,06 CEN`,
+  `exitNonce=0`; V3 `paused=true`; relayer prod `active`.
+- **Test V4:** ditambah `test/BridgeV4Exit.t.sol` (7 test: exit mengurangi locked,
+  exit tetap jalan saat pause, minimum/value/31-byte/melebihi locked ditolak, totalCap
+  ditegakkan) dan `test/BridgeV4Invariant.t.sol` (4 invariant: accounting, locked≤cap,
+  saldo+locked=seed+funded, saldo≤sumber dana). `forge test --use 0.8.24` →
+  **36 test lulus**; invariant **256 run × depth 100 = 25.600 panggilan, 0 revert**.
+- **Tidak ada perubahan kontrak V4** (immutable) — tidak perlu redeploy.
+- **Verdict tetap BELUM mainnet:** Fase A/C trustless belum selesai (guest Groth16 masih
+  fixture, guest belum verifikasi header/inclusion L1), audit pihak ketiga belum ada,
+  sequencer/signer masih terpusat dan liveness L1 berketak-ketak.

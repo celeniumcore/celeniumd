@@ -175,3 +175,15 @@ relayer↔signer.
   amount 5.000.000, `l1_txid 3ee945…`, `l1_block_hash 0x11…`, confirmations 6) dan
   `header_committed` masih placeholder; belum verifikasi header/inclusion L1. Payout tetap
   memakai gerbang anchor C-lite.
+
+### 5i. Audit ulang 30 Des + invariant/exit test V4
+
+- Live: chain 13371 blok 382.495; V4 `0xaD69…466d` paused=false, accountingOk=true,
+  totalLocked=0, fundedTotal=0,06 CEN, saldo pool 0,06 CEN, exitNonce=0; V3 paused;
+  owner/relayer/signer tidak berubah; service relayer prod active.
+- Test baru: `contracts/bridge0824/test/BridgeV4Exit.t.sol` (7 test) dan
+  `BridgeV4Invariant.t.sol` (handler deposit/exit/fund/pause + 4 invariant). Suite
+  `forge test --use 0.8.24` → 36 passed; invariant 256 run × depth 100, 25.600 calls,
+  0 revert. Kontrak tidak berubah.
+- **Verdict tetap BELUM mainnet:** Fase A/C trustless (guest masih fixture), audit pihak
+  ketiga, desentralisasi sequencer/signer, dan liveness L1 belum hijau.
