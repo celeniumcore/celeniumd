@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.9.0;
+pragma solidity ^0.8.24;
 
 import "./ISP1Verifier.sol";
 
@@ -98,7 +98,7 @@ contract CeleniumBridgeV2 {
         nonReentrant
     {
         require(publicValues.length == 108, "panjang publicValues");
-        require(VERIFIER.verify(VK, keccak256(publicValues), proof), "bukti tidak sah");
+        VERIFIER.verifyProof(VK, publicValues, proof);
 
         uint64 chainId = uint64(bytes8(publicValues[0:8]));
         uint256 amount = uint256(uint64(bytes8(publicValues[8:16])));

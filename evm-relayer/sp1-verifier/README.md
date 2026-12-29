@@ -4,17 +4,24 @@ Verifikasi EVM untuk proof Groth16 yang dihasilkan `zk-host`/`guest-l1-deposit` 
 (29 Des 2026, 20:44 UTC). Kontrak disalin apa adanya dari
 `succinctlabs/sp1-contracts` branch `main`, folder `contracts/src/v6.1.0/`:
 
-- `src/ISP1Verifier.sol`
-- `src/v6.1.0/SP1VerifierGroth16.sol`
-- `src/v6.1.0/Groth16Verifier.sol`
+- `src/ISP1Verifier.sol` (interface resmi) + `src/MockSP1Verifier.sol` (khusus test unit)
+- `src/CeleniumBridgeV2.sol` (disalin dari `contracts/zk/`, sekarang memanggil
+  interface resmi `verifyProof(bytes32,bytes,bytes)`)
+- `src/v6.1.0/SP1VerifierGroth16.sol`, `src/v6.1.0/Groth16Verifier.sol`
+- `test/CeleniumBridgeV2RealProof.t.sol` — integrasi verifier asli + `depositWithProof`
 
 ## Hasil
 
 - `proof.bin`: 356 byte, SHA-256 `f86c0a7b9639b43d30071143248c17a5687b5db491cb346e9086241a46e01097`
 - `public_values.bin`: 108 byte, SHA-256 `56aa8c5e89f13d88a537956534807e07527780498e10eb4627cdc0130b5a0646`
 - `vkey_hash.txt`: `0x00cb6afba4879e2024f4114338cd17ccae616022f054f459cd1e999589ec6074`
-- Test: `forge test -vv` → **3 passed** (`test_verifyFixtureProof`,
-  `test_rejectTamperedPublicValues`, `test_rejectWrongVkey`); gas verifikasi ±228k.
+- Test: `forge test -vv` → **15 passed**:
+  - 3 test verifier langsung (`SP1Groth16ProofTest`)
+  - 8 test unit `CeleniumBridgeV2` dengan mock verifier
+  - 4 test integrasi end-to-end `CeleniumBridgeV2RealProofTest`: proof Groth16 asli
+    diterima lewat `CeleniumBridgeV2.depositWithProof`, kredit tepat sekali, replay
+    ditolak, public values diubah ditolak, chainId salah ditolak; gas ±374k untuk
+    deposit penuh. Gas verifikasi murni ±228k.
 
 Jalankan ulang:
 

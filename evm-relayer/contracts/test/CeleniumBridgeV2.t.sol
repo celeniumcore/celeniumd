@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.9.0;
+pragma solidity ^0.8.24;
 
 import {CeleniumBridgeV2} from "../zk/CeleniumBridgeV2.sol";
 import {MockSP1Verifier} from "../zk/ISP1Verifier.sol";

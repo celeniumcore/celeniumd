@@ -309,3 +309,18 @@ Bukti eksekusi (terverifikasi di VPS):
 - **Verdict tetap BELUM mainnet:** Fase A/C trustless belum selesai (guest Groth16 masih
   fixture, guest belum verifikasi header/inclusion L1), audit pihak ketiga belum ada,
   sequencer/signer masih terpusat dan liveness L1 berketak-ketak.
+
+## Addendum 30 Des 2026 (sore) — verifier SP1 resmi masuk ke CeleniumBridgeV2
+
+- `contracts/zk/CeleniumBridgeV2.sol` kini memanggil interface resmi SP1 v6.1.0
+  `verifyProof(bytes32 vkey, bytes publicValues, bytes proof)` — bukan `verify(...)`
+  mock buatan sendiri. Kontrak verifier resmi di-vendor di `contracts/zk/v6.1.0/`
+  dan `sp1-verifier/src/v6.1.0/`.
+- Test end-to-end baru `sp1-verifier/test/CeleniumBridgeV2RealProof.t.sol`: proof
+  Groth16 356 byte yang dihasilkan VPS diterima `SP1VerifierGroth16` asli lalu
+  `depositWithProof` mengkredit 5.000.000 wei tepat sekali; replay, public values
+  diubah, dan chainId salah ditolak. Total suite `sp1-verifier`: **15 passed**.
+- Total bukti eksekusi: **36 test Foundry V4 + 15 test SP1/V2 + 32 test Rust = 83 lulus**.
+- **Batas jujur tetap:** guest masih memakai input fixture, jadi integrasi ini
+  membuktikan pipeline verifier + kontrak bekerja, belum trustless. Payout produksi
+  tetap memakai gerbang anchor C-lite.

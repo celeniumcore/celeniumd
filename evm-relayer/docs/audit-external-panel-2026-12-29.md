@@ -187,3 +187,13 @@ relayer↔signer.
   0 revert. Kontrak tidak berubah.
 - **Verdict tetap BELUM mainnet:** Fase A/C trustless (guest masih fixture), audit pihak
   ketiga, desentralisasi sequencer/signer, dan liveness L1 belum hijau.
+
+### 5j. Integrasi verifier SP1 resmi ke CeleniumBridgeV2 (30 Des)
+
+- Interface `contracts/zk/ISP1Verifier.sol` diganti ke `verifyProof(bytes32,bytes,bytes)`
+  resmi SP1 v6.1.0; verifier resmi di-vendor di `contracts/zk/v6.1.0/` dan disalin ke
+  project `sp1-verifier/`.
+- `sp1-verifier/test/CeleniumBridgeV2RealProof.t.sol` (4 test): proof 356 byte asli
+  lolos verifier + kredit deposit tepat sekali; replay/tamper/chainId salah ditolak.
+- Total: 36 test V4 + 15 test SP1/V2 + 32 test Rust = **83 lulus**. Guest masih fixture,
+  jadi bukan trustless; verdict mainnet tidak berubah.
