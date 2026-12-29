@@ -115,6 +115,8 @@ relayer↔signer.
   relayer 0,0001 CEN.
 - **Hasil `scripts/supply-audit.py`:** aktif 0,0611 CEN vs cadangan 0,499898 CEN → coverage
   **8,18×**, status **HIJAU**; terkunci/beku 1,52137212 CEN; terbakar 0,01752788 CEN.
-- **Residual disclosure:** kunci `0x9fE4…a6e0` (1,0 CEN) hilang, bukan dibuktikan mati;
-  cadangan L1 berupa saldo hot wallet relayer, belum covenant on-chain; kontrak lama/V2/V3 beku
-  tanpa fungsi rescue.
+- **Residual disclosure:** `0x9fE4…a6e0` (1,0 CEN) adalah alamat kontrak CREATE deterministik
+  dari deployer Hardhat `0xf39F…2266` nonce 2 (default `BRIDGE` di `contracts/genesis_gen.py`),
+  bukan EOA; di chain 13371 tidak ber-kode dan tanpa storage, jadi tidak ada private key yang bisa
+  dicari. Cadangan L1 berupa saldo hot wallet relayer, belum covenant on-chain; kontrak lama/V2/V3
+  beku tanpa fungsi rescue.

@@ -169,6 +169,12 @@ Bukti eksekusi (terverifikasi di VPS):
   pool V4 0,06); terkunci/beku **1,52137212 CEN** (premine hilang 1,0 di `0x9fE4…a6e0`,
   kontrak lama 0x0494/0xdD1B 0,41137212, V2 0,05, V3 0,06); terbakar 0,01752788 CEN
   (0x0 + 0xdEaD). **Coverage aktif 8,18× → STATUS B-5 HIJAU**.
-- **Caveat jujur:** 1,0 CEN `0x9fE4…a6e0` tidak bisa dibuktikan mati secara kriptografis (hanya
-  kunci tidak diketahui operator); cadangan L1 adalah saldo wallet relayer; kontrak lama/V2/V3
-  tidak punya fungsi rescue/withdraw sehingga beku.
+- **Koreksi (malam 5):** `0x9fE4…a6e0` **bukan EOA dan tidak punya private key**. Alamat itu adalah
+  alamat kontrak deterministik (`cast compute-address` deployer Hardhat `0xf39F…2266` nonce 2),
+  dipakai sebagai `BRIDGE` default di `contracts/genesis_gen.py`; di chain 13371 (genesis-prod
+  yang dipakai reth) alloc-nya hanya `balance` 1,0 CEN, tanpa code/storage (dicek: `eth_getCode`
+  kosong, codehash `0xc5d246…a470`, storage 0). Jadi 1,0 CEN itu terkunci di alamat tanpa kunci,
+  bukan premine EOA. Pencarian di drive D (hanya `D:\WSL\Arch\ext4.vhdx` = filesystem WSL ini,
+  recycle bin kosong) tidak menemukan kunci karena kunci tidak pernah ada.
+- **Caveat jujur:** cadangan L1 adalah saldo wallet relayer; kontrak lama/V2/V3 tidak punya fungsi
+  rescue/withdraw sehingga beku.
