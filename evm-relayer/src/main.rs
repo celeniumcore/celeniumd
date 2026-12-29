@@ -277,7 +277,16 @@ fn main() {
                 println!("exit final s/d blok {safe} dari {latest} ({confirmations} konfirmasi): {} log", logs.len());
                 // Kunci state selama baca-ubah-tulis supaya tidak balapan dengan loop service.
                 let _state_lock = relayer::lock_state(&cfg.state_path).expect("lock state");
-                let mut st = relayer::State::load(&cfg.state_path);
+                let mut st = match relayer::State::load(&cfg.state_path) {
+                    Ok(s) => s,
+                    Err(e) => { println!("state db error: {e}"); return; }
+                };
+                // Payout pending yang sudah masuk UTXO set L1 dipromosikan ke paid.
+                let promoted = relayer::reconcile_pending_exits(&cfg, &l1, &mut st).await;
+                if promoted > 0 {
+                    println!("{promoted} payout pending terkonfirmasi di L1 -> paid");
+                    let _ = st.save(&cfg.state_path);
+                }
                 for lg in &logs {
                     let data = lg["data"].as_str().unwrap_or("0x").trim_start_matches("0x");
                     let bytes = hex::decode(data).unwrap_or_default();
@@ -334,9 +343,10 @@ fn main() {
                                 let _ = st.save(&cfg.state_path);
                                 match l1.submit(&tx).await {
                                     Ok(h) => {
-                                        println!("  terkirim ke L1: {h}");
-                                        st.paid_exits.push(id);
-                                        st.pending_exits.retain(|p| p.id != id);
+                                        // C-3: JANGAN tandai paid di sini. Submit Ok != diterima rantai.
+                                        // Entri tetap pending; reconcile_pending_exits memindahkan ke
+                                        // paid setelah tx payout terlihat di UTXO set L1.
+                                        println!("  terkirim ke L1: {h}; menunggu terlihat di UTXO set L1 sebelum paid");
                                         let _ = st.save(&cfg.state_path);
                                     }
                                     Err(e) => println!(
@@ -360,7 +370,10 @@ fn main() {
                 let from = match args.get(2) {
                     Some(h) => l1::hash_from_str(h).expect("from hash"),
                     None => {
-                        let st = relayer::State::load(&cfg.state_path);
+                        let st = match relayer::State::load(&cfg.state_path) {
+                            Ok(s) => s,
+                            Err(e) => { println!("state db error: {e}"); return; }
+                        };
                         l1::hash_from_str(&st.last_sink).expect("last_sink")
                     }
                 };

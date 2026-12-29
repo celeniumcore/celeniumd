@@ -1,0 +1,9 @@
+[Unit]
+Description=Payout exit L2 CEN otomatis (dry-run lalu cel-spend exits --submit)
+After=celenium-l2-relayer-prod.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/cel-auto-exit
+Nice=10
+NoNewPrivileges=yes

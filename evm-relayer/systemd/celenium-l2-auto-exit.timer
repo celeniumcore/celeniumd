@@ -1,0 +1,11 @@
+[Unit]
+Description=Timer payout exit L2 CEN tiap 5 menit
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=celenium-l2-auto-exit.service
+
+[Install]
+WantedBy=timers.target

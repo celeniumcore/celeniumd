@@ -33,3 +33,7 @@ cenium-keys/
 
 # Distribution tarballs
 dist/
+
+# forge build artifacts
+evm-relayer/contracts/**/out/
+evm-relayer/contracts/**/cache/

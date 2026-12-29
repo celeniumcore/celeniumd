@@ -427,11 +427,14 @@ pub fn entry_from_tx(tx: &Transaction, bridge_script: Option<&[u8]>) -> Option<D
 
 pub fn network_from_env() -> NetworkType {
     // Port bukan penanda jaringan; jaringan L1 ditentukan eksplisit lewat L1_NETWORK.
+    // Default MAINNET: produksi memakai mainnet, dan default testnet membuat alamat
+    // turunan relayer salah tapi tidak error (anchor/payout terkunci). Simnet/devnet
+    // harus eksplisit lewat L1_NETWORK.
     match std::env::var("L1_NETWORK").ok().as_deref() {
         Some("simnet") => NetworkType::Simnet,
         Some("devnet") => NetworkType::Devnet,
-        Some("mainnet") => NetworkType::Mainnet,
-        _ => NetworkType::Testnet,
+        Some("testnet") => NetworkType::Testnet,
+        _ => NetworkType::Mainnet,
     }
 }
 

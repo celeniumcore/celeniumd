@@ -21,7 +21,19 @@ if systemctl is-active --quiet "$UNIT"; then
   WAS_ACTIVE=yes
   systemctl stop "$UNIT"
 fi
-trap '[ "$WAS_ACTIVE" = yes ] && systemctl start "$UNIT" >/dev/null' EXIT
+# Trap tidak boleh gagal diam-diam: kalau start ulang gagal, relayer mati tanpa sinyal
+# (temuan panel audit GPT F-5). Coba sekali lagi lalu teriakan di log.
+_restart() {
+  if [ "$WAS_ACTIVE" = yes ]; then
+    if ! systemctl start "$UNIT" >/dev/null 2>&1; then
+      sleep 2
+      if ! systemctl start "$UNIT" >/dev/null 2>&1; then
+        echo "PERINGATAN: $UNIT GAGAL dinyalakan kembali — jalankan manual: systemctl start $UNIT" >&2
+      fi
+    fi
+  fi
+}
+trap _restart EXIT
 
 set -a
 # shellcheck disable=SC1090

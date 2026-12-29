@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# cel-auto-exit — payout exit otomatis (B-4), dijalankan systemd timer tiap 5 menit.
+#
+# Kenapa ada: payout exit sebelumnya manual (`cel-spend exits --submit`). Wrapper ini
+# dry-run dulu (tidak menghentikan relayer); hanya kalau ada exit yang benar-benar
+# terbangun tapi belum dibayar, ia memanggil cel-spend yang menghentikan relayer,
+# memegang lock L1-spend, submit, lalu menyalakan relayer lagi.
+#
+# Aman diulang: cel-spend/exits melewati exit yang sudah paid atau pending (pending
+# menunggu reconcile lewat UTXO set L1, tidak pernah dobel bayar).
+set -uo pipefail
+
+CRED=/etc/credstore.encrypted/relayer-prod.env.cred
+BIN=/opt/celenium-l2/celenium-evm-relayer
+SPEND=/usr/local/bin/cel-spend
+
+[ "$(id -u)" -eq 0 ] || { echo "cel-auto-exit: jalankan sebagai root" >&2; exit 1; }
+
+set -a
+# shellcheck disable=SC1090
+. <(systemd-creds decrypt --name=relayer-prod.env "$CRED" -)
+set +a
+
+# Dry-run: `exits 0` tanpa --submit tidak membayar, hanya memegang lock state sebentar.
+OUT=$("$BIN" exits 0 2>&1) || { echo "cel-auto-exit: dry-run exits gagal"; echo "$OUT"; exit 1; }
+
+# Baris yang dihitung hanya exit yang lolos semua saringan dan siap dibayar:
+#   "exit 7: amount 123 -> cen69:... | payout txid abcd..."
+# Exit yang sudah paid / masih PENDING / alamat tidak valid / amount nol punya baris sendiri.
+n=$(printf '%s\n' "$OUT" | grep -cE '^exit [0-9]+: amount [0-9]+ -> .* \| payout txid [0-9a-fA-F]+' || true)
+
+if [ "$n" -eq 0 ]; then
+  exit 0
+fi
+
+echo "cel-auto-exit: $n exit siap dibayar -> cel-spend exits 0 --submit"
+exec "$SPEND" exits 0 --submit

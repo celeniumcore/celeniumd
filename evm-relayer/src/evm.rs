@@ -418,20 +418,37 @@ impl EvmRpc {
     }
 
     /// eth_getLogs untuk topik tertentu pada rentang blok.
+    /// eth_getLogs dengan paginasi: RPC (termasuk node lokal) menolak rentang >100.000 blok
+    /// (temuan C-7: scan dari blok 0 panic "query exceeds max block range"). Pecah per 90.000
+    /// blok dan gabungkan berurutan.
     pub async fn logs(&self, from: u64, to: u64, addr: &[u8; 20], topic0: &str) -> Result<Vec<serde_json::Value>, String> {
-        let v = self
-            .call(
-                "eth_getLogs",
-                serde_json::json!([{
-                    "fromBlock": format!("0x{from:x}"),
-                    "toBlock": format!("0x{to:x}"),
-                    "address": format!("0x{}", hex::encode(addr)),
-                    "topics": [topic0]
-                }]),
-            )
-            .await?;
-        let arr = v.as_array().ok_or("eth_getLogs: bukan array")?;
-        Ok(arr.clone())
+        const SPAN: u64 = 90_000;
+        if to < from {
+            return Ok(Vec::new());
+        }
+        let mut out: Vec<serde_json::Value> = Vec::new();
+        let mut cur = from;
+        loop {
+            let end = to.min(cur.saturating_add(SPAN - 1));
+            let v = self
+                .call(
+                    "eth_getLogs",
+                    serde_json::json!([{
+                        "fromBlock": format!("0x{cur:x}"),
+                        "toBlock": format!("0x{end:x}"),
+                        "address": format!("0x{}", hex::encode(addr)),
+                        "topics": [topic0]
+                    }]),
+                )
+                .await?;
+            let arr = v.as_array().ok_or("eth_getLogs: bukan array")?;
+            out.extend(arr.iter().cloned());
+            if end >= to {
+                break;
+            }
+            cur = end + 1;
+        }
+        Ok(out)
     }
 
     /// eth_call `processedL1Tx(bytes32)` di bridge: apakah txid L1 ini sudah dikreditkan?

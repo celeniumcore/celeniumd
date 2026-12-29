@@ -76,3 +76,15 @@ wCEN), bukan jaminan suplai.
 - Unit legacy `celenium-l2-relayer` (chain 13370) dihentikan; unit prod aktif.
 - Saldo L1 relayer: 0,5 CEN dari faucet `cen69:qqh6qz…g90e6` (tx `5a9ac977…`, fee 9.128 pradha).
 - Anchor pulih: blok 350.100 terkirim `10baaf1c…`.
+
+
+## Addendum 29 Des 2026 (sore)
+
+- **C-3 DITAMBAL:** `cel-spend exits` tidak lagi menandai `paid` saat submit Ok; entri tetap `pending`, lalu `reconcile_pending_exits` (loop `run` + CLI `exits`) memindahkan ke `paid` setelah tx payout terlihat di UTXO set L1.
+- **C-7 DITAMBAL:** `evm.rs::logs` memecah `eth_getLogs` per 90.000 blok (RPC menolak >100.000; `exits 0` dari blok 0 sebelumnya panic).
+- **X-1 DITAMBAL:** `State::load` fail-closed; error DB tidak lagi fallback ke `State::default()` (yang menghapus state saat save).
+- **X-2 DITAMBAL:** `network_from_env()` default Mainnet; testnet/simnet/devnet eksplisit via `L1_NETWORK`.
+- **X-5 DITAMBAL:** trap `cel-spend` retry `systemctl start` + peringatan bila gagal.
+- **B-4 DITAMBAL:** `cel-auto-exit` + timer 5 menit (dry-run → `cel-spend exits 0 --submit` bila ada exit siap bayar).
+- **Belum:** C-1/C-4/C-5 (deploy V4), B-2, B-5, X-3 (fallback scan hanya `depth` blok), X-9 (reorg/rollback cursor), Fase A/C.
+- Bukti: 58 test lulus (25+33), binary VPS sha `96e6fa6f…`, unit `active`, timer `active`, `docs/audit-external-panel-2026-12-29.md`.

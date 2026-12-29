@@ -82,3 +82,15 @@ ANCHOR_EVERY=100 ANCHOR_CONFIRMATIONS=12 celenium-evm-relayer run
 - L1 block production 29 Des tidak stabil (jeda menit); ini gerbang liveness nyata, bukan soal kode.
 - Status di atas diverifikasi lewat `eth_call`/`eth_getCode` ke RPC publik dan log systemd VPS,
   29 Des 2026.
+
+
+## Addendum 29 Des 2026 (sore) — pasca panel audit AI eksternal
+
+Bukti eksekusi (terverifikasi di VPS):
+- **Kode:** `State::load` fail-closed (`Result`, +test `state_load_db_korup_gagal_tidak_reset`); `network_from_env` default Mainnet; `reconcile_pending_exits` (C-3: paid hanya setelah payout terlihat di UTXO set L1); paginasi `eth_getLogs` 90.000 blok (C-7); trap `cel-spend` retry + peringatan (X-5).
+- **Test:** `cargo test -p celenium-evm-relayer` → **58 lulus (25 + 33), 0 gagal**, `TEST_EXIT=0`.
+- **Binary VPS:** sha256 `96e6fa6f…` (29 Des 12:43 WIB, 11.580.784 byte); backup `/root/celenium-evm-relayer.bak-20261229c`; `celenium-l2-relayer-prod` **active**.
+- **Payout otomatis (B-4):** `/usr/local/bin/cel-auto-exit` + `celenium-l2-auto-exit.timer` (5 menit, **active**); dry-run manual `WRAPPER_EXIT=0`, relayer tetap active.
+- **Audit eksternal:** `docs/audit-external-panel-2026-12-29.md` — panel 7 model via ciprouter (gpt-6-luna, solar-mini-4-5 laporan penuh; glm-5-3-flash, qwen-3.8-27b, deepseek-v4-flash-0731, nemotron-3.5-super, sensenova-6.9-flash trace).
+- **Gerbang jadi hijau:** C-3, C-7, B-4, X-1 (fail-closed state), X-2 (default network), X-5.
+- **Tetap terbuka:** B-2 (kompartemen kunci), C-1/C-4/C-5 (butuh deploy V4), B-5 (premine), X-3 (rescan cursor), X-9 (reorg rollback), Fase A/C (trusted bridge), audit manusia, sequencer/finality, liveness L1.

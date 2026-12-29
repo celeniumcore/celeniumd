@@ -60,14 +60,11 @@ pub struct State {
 }
 
 impl State {
-    pub fn load(path: &str) -> Self {
-        let mut st = match Self::try_load(path) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("state db: {e}");
-                State::default()
-            }
-        };
+    /// Muat state dari SQLite. Error DB TIDAK boleh ditelan: snapshot kosong yang
+    /// di-save akan menghapus paid_exits/processed -> risiko dobel bayar & deposit macet.
+    /// Pemanggil wajib berhenti / coba lagi, bukan menimpa DB.
+    pub fn load(path: &str) -> Result<Self, String> {
+        let mut st = Self::try_load(path).map_err(|e| format!("state db {path}: {e}"))?;
         // Migrasi sekali dari state JSON lama, supaya sink/paid_exits tidak hilang saat
         // pindah ke SQLite (rescan ulang dari pruning point = biaya besar dan risiko dobel).
         if st.last_sink.is_empty() {
@@ -81,7 +78,7 @@ impl State {
                 }
             }
         }
-        st
+        Ok(st)
     }
 
     fn try_load(path: &str) -> Result<Self, String> {
@@ -374,7 +371,7 @@ pub async fn run(cfg: Config) -> Result<(), String> {
         return Err(format!("chain id L2 {chain} != config {}", cfg.l2_chain_id));
     }
     {
-        let st = State::load(&cfg.state_path);
+        let st = State::load(&cfg.state_path).map_err(|e| format!("state db tidak bisa dibaca: {e}"))?;
         for p in &st.pending_exits {
             eprintln!(
                 "PERINGATAN: exit {} punya payout yang belum terkonfirmasi (txid {}). Cek txid ini di L1 sebelum \
@@ -400,7 +397,15 @@ pub async fn run(cfg: Config) -> Result<(), String> {
                 continue;
             }
         };
-        let mut state = State::load(&cfg.state_path);
+        let mut state = match State::load(&cfg.state_path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("state db GAGAL dimuat: {e} — DB tidak ditimpa; coba lagi");
+                drop(state_lock);
+                tokio::time::sleep(std::time::Duration::from_millis(cfg.poll_ms)).await;
+                continue;
+            }
+        };
         // Tick yang menggantung (node lambat, respons raksasa) tidak boleh membekukan
         // relayer: setiap putaran dibatasi 180 detik lalu dicoba ulang.
         let tick_result = match tokio::time::timeout(std::time::Duration::from_secs(180), tick(&cfg, &l1, &evm, &mut state)).await {
@@ -423,6 +428,14 @@ pub async fn run(cfg: Config) -> Result<(), String> {
                 tick_backoff_secs = (tick_backoff_secs * 2).min(60);
             }
         }
+        // Payout exit yang sudah masuk UTXO set L1 dipromosikan pending -> paid.
+        if !state.pending_exits.is_empty() {
+            let promoted = reconcile_pending_exits(&cfg, &l1, &mut state).await;
+            if promoted > 0 {
+                println!("{promoted} payout exit terkonfirmasi di L1 -> paid");
+                state.save(&cfg.state_path)?;
+            }
+        }
         if std::time::Instant::now() >= anchor_blocked_until {
             match anchor_tick(&cfg, &l1, &evm, &mut state).await {
                 Ok(Some((number, txid))) => {
@@ -443,6 +456,43 @@ pub async fn run(cfg: Config) -> Result<(), String> {
         drop(state_lock);
         tokio::time::sleep(std::time::Duration::from_millis(cfg.poll_ms)).await;
     }
+}
+
+/// Promosikan payout exit yang sudah terkonfirmasi di L1: tx payout muncul sebagai
+/// outpoint di UTXO set dompet relayer. Payout yang belum masuk tetap `pending`
+/// (tidak pernah ditandai `paid` hanya karena submit Ok — C-3).
+pub async fn reconcile_pending_exits(cfg: &Config, l1: &L1, state: &mut State) -> usize {
+    if state.pending_exits.is_empty() {
+        return 0;
+    }
+    let sk = match secp256k1::SecretKey::from_slice(&cfg.evm_key) {
+        Ok(k) => k,
+        Err(_) => return 0,
+    };
+    let network = crate::l1::network_from_env();
+    let our = crate::l1::address_from_key(&sk, network);
+    let utxos = match l1.utxos(&our).await {
+        Ok(u) => u,
+        Err(_) => return 0,
+    };
+    let mut done: Vec<u64> = Vec::new();
+    for p in &state.pending_exits {
+        let want = hash_from_str(&p.txid).or_else(|_| hash_from_str(p.txid.trim_start_matches("0x")));
+        if let Ok(h) = want {
+            if utxos.iter().any(|(op, _)| op.transaction_id == h) {
+                done.push(p.id);
+            }
+        }
+    }
+    for id in &done {
+        if !state.paid_exits.contains(id) {
+            state.paid_exits.push(*id);
+        }
+    }
+    if !done.is_empty() {
+        state.pending_exits.retain(|p| !done.contains(&p.id));
+    }
+    done.len()
 }
 
 /// Ancamkan state root L2 final ke L1 tiap `anchor_every` blok. Sengaja terpisah dari
@@ -523,13 +573,23 @@ mod tests {
         st.pending_exits.push(PendingExit { id: 8, txid: "deadbeef".into() });
         st.save(p).unwrap();
 
-        let back = State::load(p);
+        let back = State::load(p).unwrap();
         assert_eq!(back.last_sink, st.last_sink);
         assert_eq!(back.last_anchor, 42);
         assert_eq!(back.processed, vec!["tx1".to_string()]);
         assert_eq!(back.paid_exits, vec![7]);
         assert_eq!(back.pending_exits.len(), 1);
         assert_eq!(back.pending_exits[0].txid, "deadbeef");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn state_load_db_korup_gagal_tidak_reset() {
+        let dir = std::env::temp_dir().join(format!("relayer-state-rusak-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rusak.db");
+        std::fs::write(&path, b"bukan sqlite").unwrap();
+        assert!(State::load(path.to_str().unwrap()).is_err(), "DB korup harus Err, bukan State::default()");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
