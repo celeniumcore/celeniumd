@@ -20,7 +20,7 @@ yang harus hijau sebelum CEN L2 dipakai orang lain. Tidak ada klaim tanpa perint
 | Bridge lama `0x22aa…99A9` | `paused=true` (tx `0xaf9e0457…`, 29 Des) |
 
 > Verdict (`docs/trust-root.md`): EVM L2 = **public testnet yang sehat, belum mainnet**.
-> Mekanisme aktif = bridge V3 2-dari-2 + payout L1 manual; jalur ZK (V2 `depositWithProof`)
+> Mekanisme aktif = bridge V4 + payout L1 manual; jalur ZK (V2 `depositWithProof`)
 > tidak pernah deploy dan dihentikan — lihat `docs/audit-bridge-v3-non-zk-2026-12-29.md`.
 
 ## Sudah terbukti
@@ -44,7 +44,7 @@ yang harus hijau sebelum CEN L2 dipakai orang lain. Tidak ada klaim tanpa perint
 | Fase A — verifikasi bukti L1 di kontrak | BELUM (keputusan owner: tidak dilanjut) | Verifikasi PoW di Solidity tidak praktis → jalur SP1 (`depositWithProof`) ditinggalkan; diganti V3 2-dari-2. Lihat `docs/audit-bridge-v3-non-zk-2026-12-29.md`. |
 | Fase C — payout L2→L1 hanya untuk exit di state root L2 yang di-anchor | SEBAGIAN (C-lite, 29 Des malam 7) | payout exit digerbangi anchor DA yang tercatat, terkonfirmasi L1, dan cocok hash/stateRoot dengan L2 kanonik; fail-stop anchor saat reorg; belum verifikasi ZK |
 | Fase B — pemisahan peran kunci | SEBAGIAN (B-2 lintas host 29 Des) | V4 owner/relayer/signer = 3 alamat berbeda; signer kini berjalan di **host kedua (WSL)** lewat reverse SSH tunnel `127.0.0.1:18555` ke VPS, token header, hanya menandatangani depositDigest V4 (chain 13371, batas amount); kunci signer **tidak ada lagi di VPS** (credstore signer, unit, skrip, dan backup credstore berisi kunci sudah dihapus/shred). Residual: WSL = desktop pribadi (liveness saat laptop mati), bukan HSM. |
-| Bukti Groth16 SP1 | DIHENTIKAN | 29 Des: prove crash di WSL; jalur ZK ditinggalkan. |
+| Bukti Groth16 SP1 | SEBAGIAN (29 Des, malam 10) | Proof fixture 356 byte valid (`PROOF VALID`), diterima `SP1Verifier` v6.1.0 di EVM Foundry 3/3 test. **Belum trustless**: guest masih memakai input fixture, belum verifikasi header/inclusion L1 — tidak dipakai payout. |
 | Audit pihak ketiga | BELUM | eksternal (aktor: owner); fuzz/invariant internal bukan pengganti |
 | Kunci relayer tidak di disk polos | SEBAGIAN | 29 Des: systemd credential terenkripsi (`/etc/credstore.encrypted/relayer-prod.env.cred` + `LoadCredentialEncrypted`), plaintext di-`shred`. Bukan KMS/HSM. |
 | Sequencer/finality publik | SEBAGIAN | failover kedua ada (g4a); model multi-sequencer + finality belum disepakati |
@@ -249,3 +249,47 @@ Bukti eksekusi (terverifikasi di VPS):
   374350 tertunda; blok L1 kembali masuk 17:13:21 UTC dan relayer menandai anchor confirmed di
   tick berikutnya. Gerbang exit fail-closed: selama belum ada anchor confirmed yang mencakup blok
   exit, payout ditunda. Difficulty/liveness L1 tetap gerbang mainnet di luar EVM.
+
+## Addendum 29 Des 2026 (malam 9) — X-9: deteksi deposit orphan setelah reorg L1 dalam
+
+- **Kode (`src/l1.rs`, `src/relayer.rs`, `src/main.rs`):**
+  - `FoundDeposit` kini membawa `block_hash` + `daa_score`; `scan_blocks`/`scan_recent` mengisinya.
+  - Tabel SQLite baru `processed_deposits(txid, block_hash, daa_score, orphaned, resolved)`
+    dimigrasi otomatis (`CREATE TABLE IF NOT EXISTS`); deposit sukses (termasuk replay) dicatat.
+  - `reconcile_processed_reorg` memeriksa rotasi 20 record per tick lewat
+    `get_block(hash).verbose_data.is_chain_block` (ancestor sink L1 saat ini). Blok yang
+    sudah orphan ditandai dan mencetak `CRITICAL`; kursor rotasi disimpan di meta.
+  - `tick` langsung berhenti (fail-closed) bila ada orphan belum direkonsiliasi, sehingga
+    deposit baru tidak diproses; subcommand `exits` menolak semua payout exit sampai
+    operator menjalankan `resolve-orphan <txid> --yes` setelah rekonsiliasi.
+  - CLI baru: `orphans` (daftar OPEN/RESOLVED) dan `resolve-orphan <txid> --yes`.
+  - **X-10:** `lock_singleton` pada `<state>.run.lock` (non-blocking `try_lock` + PID) menolak
+    daemon relayer kedua sebelum menyentuh RPC/state; CLI tetap serial via `lock_state`.
+  - Test: `cargo test --lib` **32 passed** (baru: `deposit_orphan_menahan_payout_sampai_resolved`,
+    `migrasi_processed_deposits_dari_db_lama`, `singleton_menolak_daemon_kedua`, roundtrip
+    `deposits` + kursor).
+- **Batas jujur:** ini deteksi + containment, **bukan** rollback kredit L2. Saldo native L2 yang
+  sudah diterima pengguna tidak bisa didebit paksa oleh kontrak V4. Bila orphan terdeteksi,
+  operator harus merekonsiliasi dampaknya (mis. menutup dari cadangan L1 / menghentikan bridge
+  lewat owner `setPaused`) sebelum `resolve-orphan`. Deposit lama yang tercatat sebelum upgrade
+  tidak punya `block_hash` dan tidak bisa diverifikasi ulang; hanya deposit baru yang terlacak.
+  Rollback kredit penuh butuh V5 dengan escrow/bond atau mekanisme klaim yang bisa dibatalkan.
+
+## Addendum 29 Des 2026 (malam 10) — Groth16 proof fixture + verifier EVM
+
+- **Proof Groth16 selesai di VPS** (`163.52.135.2`, 20:44 UTC): `proof.bin` 356 byte
+  (SHA-256 `f86c0a7b…0e01097`), `public_values.bin` 108 byte
+  (`56aa8c5e…b5a0646`), `vkey_hash.txt` 66 byte
+  `0x00cb6afba4879e2024f4114338cd17ccae616022f054f459cd1e999589ec6074`; log
+  `PROOF VALID: 356 byte, nilai publik cocok`.
+- **Verifikasi EVM:** kontrak resmi SP1 v6.1.0 (`SP1VerifierGroth16` + `Groth16Verifier`)
+  di-vendor di `evm-relayer/sp1-verifier/`; `forge test` **3/3 lulus** dengan proof asli
+  (±228k gas), termasuk tolak public values diubah dan tolak vkey salah. Artefak + README
+  ada di folder yang sama.
+- **Batas jujur:** proof tersebut memakai input fixture (`chain_id=13370`, amount 5.000.000,
+  `l1_txid=3ee945…`, `l1_block_hash=0x11…`, confirmations 6). Guest belum memverifikasi
+  header/kHeavyHash maupun inclusion L1 (`header_committed` placeholder). Jadi ini bukti
+  pipeline + verifier, **bukan** trustless proof; jalur payout tetap memakai gerbang anchor.
+- **X-9/X-10 live:** binary `celenium-evm-relayer` SHA-256 `9cc2e5d9f57352c84b4833a0…`
+  di-deploy ke `/opt/celenium-l2/`, service aktif; tabel `processed_deposits` terbentuk;
+  backup binary + DB `.bak-20261230-x9` ada di VPS. 32 unit test lulus.

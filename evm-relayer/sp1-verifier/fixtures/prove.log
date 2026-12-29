@@ -1,0 +1,3 @@
+[sp1] downloaded https://sp1-circuits.s3-us-east-2.amazonaws.com/v6.1.0-groth16.tar.gz to /root/.sp1/circuits/groth16/v6.1.0.incomplete.KukvPM
+proof 356 byte
+PROOF VALID: 356 byte, nilai publik cocok, out=/root/groth16-proof

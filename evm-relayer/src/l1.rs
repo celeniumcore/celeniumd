@@ -40,6 +40,16 @@ const MAX_INPUTS: usize = 40;
 
 pub type L1Result<T> = Result<T, String>;
 
+/// Deposit yang ditemukan di blok L1, lengkap dengan blok asalnya supaya relayer
+/// bisa memeriksa ulang apakah blok itu masih kanonik setelah reorg dalam (X-9).
+#[derive(Clone, Debug)]
+pub struct FoundDeposit {
+    pub txid: Hash,
+    pub block_hash: Hash,
+    pub daa_score: u64,
+    pub deposit: Deposit,
+}
+
 pub struct L1 {
     url: String,
     /// `None` = socket sudah dinyatakan mati; panggilan berikutnya wajib dial ulang.
@@ -193,7 +203,7 @@ impl L1 {
         span: usize,
         min_conf: usize,
         bridge_script: Option<&[u8]>,
-    ) -> L1Result<(Vec<Hash>, Vec<(Hash, Deposit)>)> {
+    ) -> L1Result<(Vec<Hash>, Vec<FoundDeposit>)> {
         let mut hashes = Vec::with_capacity(span);
         let mut found = Vec::new();
         let mut cur = sink;
@@ -205,7 +215,12 @@ impl L1 {
                 for rtx in block.transactions {
                     if let Ok(tx) = Transaction::try_from(rtx) {
                         if let Some(dep) = entry_from_tx(&tx, bridge_script) {
-                            found.push((tx.id(), dep));
+                            found.push(FoundDeposit {
+                                txid: tx.id(),
+                                block_hash: cur,
+                                daa_score: block.header.daa_score,
+                                deposit: dep,
+                            });
                         }
                     }
                 }
@@ -222,18 +237,58 @@ impl L1 {
 
     /// Pindai blok tertentu (urutan naik) untuk payload Deposit. Dipakai jendela
     /// bergulir: tidak ada watermark yang bisa basi, jadi reorg tidak bisa melewatkan deposit.
-    pub async fn scan_blocks(&self, hashes: &[Hash], bridge_script: Option<&[u8]>) -> L1Result<Vec<(Hash, Deposit)>> {
+    pub async fn scan_blocks(&self, hashes: &[Hash], bridge_script: Option<&[u8]>) -> L1Result<Vec<FoundDeposit>> {
         let mut found = Vec::new();
         for bh in hashes {
             let block = self.call(|c| async move { c.get_block(*bh, true).await }).await?;
             for rtx in block.transactions {
                 let tx: Transaction = rtx.try_into().map_err(|e| format!("rpc->tx: {e}"))?;
                 if let Some(dep) = entry_from_tx(&tx, bridge_script) {
-                    found.push((tx.id(), dep));
+                    found.push(FoundDeposit {
+                        txid: tx.id(),
+                        block_hash: *bh,
+                        daa_score: block.header.daa_score,
+                        deposit: dep,
+                    });
                 }
             }
         }
         Ok(found)
+    }
+
+    /// Apakah blok ini masih bagian selected chain (ancestor sink saat ini)?
+    /// `Some(false)` = blok masih ada di storage tapi sudah orphan. `None` = blok
+    /// tak dikenal/ter-prune sehingga tidak bisa diverifikasi (jangan dianggap orphan).
+    pub async fn block_canonical(&self, hash: Hash) -> L1Result<Option<bool>> {
+        let block = self.call(|c| async move { c.get_block(hash, false).await }).await;
+        match block {
+            Ok(b) => {
+                if let Some(v) = b.verbose_data {
+                    return Ok(Some(v.is_chain_block));
+                }
+                // Fallback bila verbose_data tidak dikirim: blok yang sudah punya
+                // keturunan di rantai virtual pasti kanonik; blok orphan membalas kosong.
+                match self.added_since(hash).await {
+                    Ok(a) if !a.is_empty() => Ok(Some(true)),
+                    Ok(_) => Ok(Some(false)),
+                    Err(_) => Ok(None),
+                }
+            }
+            Err(e) => {
+                let l = e.to_ascii_lowercase();
+                if l.contains("not found")
+                    || l.contains("doesn't exist")
+                    || l.contains("does not exist")
+                    || l.contains("pruned")
+                    || l.contains("not in")
+                    || l.contains("unknown")
+                {
+                    Ok(None)
+                } else {
+                    Err(e)
+                }
+            }
+        }
     }
 
     /// Cari payload Anchor (DA L2) di rantai virtual setelah `from`.

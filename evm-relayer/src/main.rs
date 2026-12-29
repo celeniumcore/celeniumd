@@ -295,6 +295,18 @@ fn main() {
                     Ok(s) => s,
                     Err(e) => { println!("state db error: {e}"); return; }
                 };
+                // X-9: reorg L1 dalam sudah membuat deposit credited orphan. Jangan bayar
+                // exit baru sampai operator merekonsiliasi dampaknya (fail-closed).
+                if st.has_unresolved_orphans() {
+                    println!(
+                        "CRITICAL: {} deposit L1 orphan belum direkonsiliasi — payout exit ditolak (fail-closed)",
+                        st.unresolved_orphans().len()
+                    );
+                    for d in st.unresolved_orphans() {
+                        println!("  deposit {} blok {} DAA {}", d.txid, d.block_hash, d.daa_score);
+                    }
+                    return;
+                }
                 // Payout pending yang sudah masuk UTXO set L1 dipromosikan ke paid.
                 let promoted = relayer::reconcile_pending_exits(&cfg, &l1, &mut st).await;
                 if promoted > 0 {
@@ -472,6 +484,54 @@ fn main() {
             });
             0
         }
+
+        "orphans" => {
+            // Tampilkan deposit orphan (X-9) yang menahan payout/deposit.
+            let cfg = config_from_env().expect("config");
+            match relayer::State::load(&cfg.state_path) {
+                Ok(st) => {
+                    let open = st.unresolved_orphans();
+                    println!("deposit tercatat: {}; orphan belum direkonsiliasi: {}", st.deposits.len(), open.len());
+                    for d in open {
+                        println!("  OPEN {} blok {} DAA {}", d.txid, d.block_hash, d.daa_score);
+                    }
+                    for d in st.deposits.iter().filter(|d| d.orphaned && d.resolved) {
+                        println!("  RESOLVED {} blok {}", d.txid, d.block_hash);
+                    }
+                }
+                Err(e) => println!("state db error: {e}"),
+            }
+            0
+        }
+
+        "resolve-orphan" => (|| -> i32 {
+            // resolve-orphan <txid> --yes
+            // Hanya menandai sudah direkonsiliasi operator; TIDAK mengembalikan kredit L2.
+            let txid = args.get(2).expect("txid").clone();
+            let yes = args.iter().any(|a| a == "--yes");
+            if !yes {
+                println!("butuh --yes; rekonsiliasi dulu dampak orphan (cadangan L1/kredit L2) sebelum membuka gerbang");
+                return 1;
+            }
+            let cfg = config_from_env().expect("config");
+            let _state_lock = relayer::lock_state(&cfg.state_path).expect("lock state");
+            let mut st = relayer::State::load(&cfg.state_path).expect("state");
+            let Some(d) = st.deposits.iter_mut().find(|d| d.txid == txid && d.orphaned) else {
+                println!("orphan {txid} tidak ditemukan");
+                return 1;
+            };
+            d.resolved = true;
+            match st.save(&cfg.state_path) {
+                Ok(()) => {
+                    println!("orphan {txid} ditandai resolved; sisa open: {}", st.unresolved_orphans().len());
+                    0
+                }
+                Err(e) => {
+                    println!("gagal simpan state: {e}");
+                    1
+                }
+            }
+        })(),
 
         "keygen" => {
             // keygen [simnet|testnet|devnet|mainnet]

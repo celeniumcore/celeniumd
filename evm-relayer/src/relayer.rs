@@ -1,9 +1,10 @@
 //! Loop relayer: L1 (payload UTXO) -> L2 (kontrak jembatan EVM).
 
 use crate::evm::{EvmRpc, EvmTx, NonceManager, address_from_key, bump_fee, deposit_calldata};
-use crate::l1::{L1, hash_from_str};
+use crate::l1::{FoundDeposit, L1, hash_from_str};
 use crate::payload::Deposit;
 use celenium_hashes::Hash;
+use std::io::Write;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone)]
@@ -62,12 +63,30 @@ pub struct AnchorRecord {
     pub l1_checkpoint: String,
 }
 
+/// Deposit L1 yang sudah dikreditkan di L2, beserta blok asal L1-nya.
+/// Blok asal dipakai memeriksa ulang kanonikalisasi setelah reorg dalam (X-9).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProcessedDeposit {
+    pub txid: String,
+    pub block_hash: String,
+    pub daa_score: u64,
+    /// true = blok asal sudah tidak ada di selected chain L1; fail-closed sampai direkonsiliasi.
+    #[serde(default)]
+    pub orphaned: bool,
+    /// true = operator sudah merekonsiliasi dampak orphan (bukan undo kredit; hanya buka gerbang).
+    #[serde(default)]
+    pub resolved: bool,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct State {
     /// sink L1 yang sudah diproses (hex)
     pub last_sink: String,
     /// txid L2 terakhir yang terkirim
     pub processed: Vec<String>,
+    /// catatan blok asal deposit untuk deteksi reorg L1 dalam (X-9)
+    #[serde(default)]
+    pub deposits: Vec<ProcessedDeposit>,
     /// exitId L2 yang payout L1-nya sudah dibayar (anti double-pay saat restart)
     #[serde(default)]
     pub paid_exits: Vec<u64>,
@@ -81,6 +100,50 @@ pub struct State {
     /// riwayat anchor (number, hash, stateRoot, txid L1) untuk gerbang payout exit
     #[serde(default)]
     pub anchors: Vec<AnchorRecord>,
+    /// kursor rotasi pemeriksaan kanonik deposit (indeks kecil, dipersist di meta)
+    #[serde(default)]
+    pub reorg_check_cursor: usize,
+}
+
+impl State {
+    /// Deposit yang bloknya orphan dan belum direkonsiliasi operator.
+    pub fn unresolved_orphans(&self) -> Vec<&ProcessedDeposit> {
+        self.deposits.iter().filter(|d| d.orphaned && !d.resolved).collect()
+    }
+
+    pub fn has_unresolved_orphans(&self) -> bool {
+        self.deposits.iter().any(|d| d.orphaned && !d.resolved)
+    }
+
+    /// Catat deposit sukses beserta blok asal L1. Idempoten per txid.
+    pub fn record_deposit(&mut self, txid: &str, block_hash: &str, daa_score: u64) {
+        if let Some(d) = self.deposits.iter_mut().find(|d| d.txid == txid) {
+            if d.block_hash.is_empty() {
+                d.block_hash = block_hash.to_string();
+                d.daa_score = daa_score;
+            }
+            return;
+        }
+        self.deposits.push(ProcessedDeposit {
+            txid: txid.to_string(),
+            block_hash: block_hash.to_string(),
+            daa_score,
+            orphaned: false,
+            resolved: false,
+        });
+    }
+
+    /// Tandai deposit orphan; kembalikan jumlah yang baru ditandai.
+    pub fn mark_orphans(&mut self, txids: &[String]) -> usize {
+        let mut n = 0;
+        for txid in txids {
+            if let Some(d) = self.deposits.iter_mut().find(|d| d.txid == *txid && !d.orphaned) {
+                d.orphaned = true;
+                n += 1;
+            }
+        }
+        n
+    }
 }
 
 /// Anchor paling dekat yang mencakup `exit_block` (number >= exit_block).
@@ -121,10 +184,26 @@ impl State {
             match k.as_str() {
                 "last_sink" => st.last_sink = v,
                 "last_anchor" => st.last_anchor = v.parse().unwrap_or(0),
+                "reorg_check_cursor" => st.reorg_check_cursor = v.parse().unwrap_or(0),
                 _ => {}
             }
         }
         st.processed = collect_strings(&c, "SELECT txid FROM processed")?;
+        let mut q = c
+            .prepare("SELECT txid, block_hash, daa_score, orphaned, resolved FROM processed_deposits")
+            .map_err(|e| e.to_string())?;
+        let rows = q
+            .query_map([], |r| {
+                Ok(ProcessedDeposit {
+                    txid: r.get(0)?,
+                    block_hash: r.get(1)?,
+                    daa_score: r.get::<_, i64>(2)? as u64,
+                    orphaned: r.get::<_, i64>(3)? != 0,
+                    resolved: r.get::<_, i64>(4)? != 0,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        st.deposits = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
         st.paid_exits = collect_u64(&c, "SELECT id FROM paid_exits")?;
         let mut q = c.prepare("SELECT id, txid FROM pending_exits").map_err(|e| e.to_string())?;
         let rows =
@@ -151,11 +230,19 @@ impl State {
         let mut c = open_db(path)?;
         let tx = c.transaction().map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM processed", []).map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM processed_deposits", []).map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM paid_exits", []).map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM pending_exits", []).map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM anchors", []).map_err(|e| e.to_string())?;
         for p in &self.processed {
             tx.execute("INSERT OR IGNORE INTO processed(txid) VALUES (?1)", [p]).map_err(|e| e.to_string())?;
+        }
+        for d in &self.deposits {
+            tx.execute(
+                "INSERT OR REPLACE INTO processed_deposits(txid, block_hash, daa_score, orphaned, resolved) VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![d.txid, d.block_hash, d.daa_score as i64, d.orphaned as i64, d.resolved as i64],
+            )
+            .map_err(|e| e.to_string())?;
         }
         for id in &self.paid_exits {
             tx.execute("INSERT OR IGNORE INTO paid_exits(id) VALUES (?1)", [*id as i64]).map_err(|e| e.to_string())?;
@@ -171,7 +258,11 @@ impl State {
             )
             .map_err(|e| e.to_string())?;
         }
-        for (k, v) in [("last_sink", self.last_sink.clone()), ("last_anchor", self.last_anchor.to_string())] {
+        for (k, v) in [
+            ("last_sink", self.last_sink.clone()),
+            ("last_anchor", self.last_anchor.to_string()),
+            ("reorg_check_cursor", self.reorg_check_cursor.to_string()),
+        ] {
             tx.execute("INSERT INTO meta(k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v", rusqlite::params![k, v])
                 .map_err(|e| e.to_string())?;
         }
@@ -183,6 +274,7 @@ impl State {
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS processed(txid TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS processed_deposits(txid TEXT PRIMARY KEY, block_hash TEXT NOT NULL, daa_score INTEGER NOT NULL, orphaned INTEGER NOT NULL DEFAULT 0, resolved INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS paid_exits(id INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS pending_exits(id INTEGER PRIMARY KEY, txid TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS anchors(number INTEGER PRIMARY KEY, hash TEXT NOT NULL, state_root TEXT NOT NULL, l1_txid TEXT NOT NULL, l1_confirmed INTEGER NOT NULL DEFAULT 0, l1_checkpoint TEXT NOT NULL DEFAULT '');
@@ -248,6 +340,24 @@ pub fn lock_state(path: &str) -> Result<StateLock, String> {
         std::fs::OpenOptions::new().create(true).write(true).open(&lp).map_err(|e| format!("buka lock {lp}: {e}"))?;
     // File::lock() = flock(LOCK_EX) blocking (Rust >= 1.89).
     file.lock().map_err(|e| format!("lock {lp}: {e}"))?;
+    Ok(StateLock { _file: file })
+}
+
+/// X-10: hanya satu proses `run` (daemon) yang boleh hidup. Berbeda dengan `lock_state`
+/// yang blocking untuk serialisasi CLI, lock ini non-blocking dan menolak instan kedua.
+pub fn lock_singleton(path: &str) -> Result<StateLock, String> {
+    let lp = format!("{path}.run.lock");
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&lp)
+        .map_err(|e| format!("buka lock {lp}: {e}"))?;
+    if let Err(e) = file.try_lock() {
+        return Err(format!("instans relayer lain memegang {lp}: {e:?}"));
+    }
+    file.set_len(0).map_err(|e| format!("truncate lock {lp}: {e}"))?;
+    writeln!(file, "{}", std::process::id()).map_err(|e| format!("tulis pid {lp}: {e}"))?;
     Ok(StateLock { _file: file })
 }
 
@@ -359,12 +469,15 @@ fn next_chunk(added: &[Hash], min_conf: usize, chunk: usize) -> &[Hash] {
 }
 
 /// Teruskan deposit yang ditemukan ke L2. Kembalikan (jumlah sukses, ada_gagal).
-async fn relay_found(cfg: &Config, evm: &EvmRpc, found: Vec<(Hash, Deposit)>, state: &mut State, nm: &NonceManager) -> (usize, bool) {
+async fn relay_found(cfg: &Config, evm: &EvmRpc, found: Vec<FoundDeposit>, state: &mut State, nm: &NonceManager) -> (usize, bool) {
     let mut n = 0;
     let mut failed = false;
-    for (txid, dep) in found {
+    for fd in found {
+        let FoundDeposit { txid, block_hash, daa_score, deposit: dep } = fd;
         let key = hex::encode(txid.as_bytes());
+        let block_key = hex::encode(block_hash.as_bytes());
         if state.processed.contains(&key) {
+            state.record_deposit(&key, &block_key, daa_score);
             continue;
         }
         // Payload L1 membawa chain id tujuan; deposit untuk rantai lain tidak boleh dikreditkan
@@ -390,7 +503,8 @@ async fn relay_found(cfg: &Config, evm: &EvmRpc, found: Vec<(Hash, Deposit)>, st
                     dep.amount,
                     nonce
                 );
-                state.processed.push(key);
+                state.processed.push(key.clone());
+                state.record_deposit(&key, &block_key, daa_score);
                 n += 1;
             }
             Err(e) => {
@@ -399,7 +513,8 @@ async fn relay_found(cfg: &Config, evm: &EvmRpc, found: Vec<(Hash, Deposit)>, st
                 // kursor maju, bukan gagal berulang tiap tick.
                 if e.contains("revert") && evm.processed_l1_tx(&cfg.bridge, &txid.as_bytes()).await.unwrap_or(false) {
                     println!("deposit {key} sudah tercatat di kontrak (replay) — ditandai selesai");
-                    state.processed.push(key);
+                    state.processed.push(key.clone());
+                    state.record_deposit(&key, &block_key, daa_score);
                     n += 1;
                     continue;
                 }
@@ -412,8 +527,59 @@ async fn relay_found(cfg: &Config, evm: &EvmRpc, found: Vec<(Hash, Deposit)>, st
         if state.processed.len() > 10_000 {
             state.processed.drain(..5_000);
         }
+        if state.deposits.len() > 20_000 {
+            let mut removed = 0usize;
+            state.deposits.retain(|d| {
+                if !d.orphaned && removed < 5_000 {
+                    removed += 1;
+                    false
+                } else {
+                    true
+                }
+            });
+        }
     }
     (n, failed)
+}
+
+/// X-9: periksa ulang blok asal deposit yang sudah dikreditkan, satu batch kecil per tick.
+/// Blok yang tidak lagi ada di selected chain L1 ditandai orphan; pemanggil wajib fail-closed.
+/// Deposit lama tanpa catatan blok tidak bisa diverifikasi dan dibiarkan lewat.
+async fn reconcile_processed_reorg(l1: &L1, state: &mut State) -> Result<usize, String> {
+    const BATCH: usize = 20;
+    let total = state.deposits.len();
+    if total == 0 {
+        return Ok(0);
+    }
+    let start = state.reorg_check_cursor % total;
+    let count = total.min(BATCH);
+    let mut checks = Vec::new();
+    for i in 0..count {
+        let d = &state.deposits[(start + i) % total];
+        if d.orphaned || d.block_hash.is_empty() {
+            continue;
+        }
+        checks.push((d.txid.clone(), d.block_hash.clone(), d.daa_score));
+    }
+    let mut orphans = Vec::new();
+    for (txid, block_hash, daa_score) in checks {
+        let bh = match hash_from_str(&block_hash) {
+            Ok(h) => h,
+            Err(_) => continue,
+        };
+        match l1.block_canonical(bh).await {
+            Ok(Some(false)) => {
+                eprintln!(
+                    "CRITICAL deposit {txid} berasal dari blok L1 {block_hash} (DAA {daa_score}) yang sudah ORPHAN — kredit L2 tidak bisa ditarik otomatis; relayer fail-closed"
+                );
+                orphans.push(txid);
+            }
+            Ok(_) => {}
+            Err(e) => eprintln!("WARN cek kanonik deposit {txid}: {e}"),
+        }
+    }
+    state.reorg_check_cursor = (start + count) % total;
+    Ok(state.mark_orphans(&orphans))
 }
 
 /// Satu putaran: teruskan deposit L1 baru ke L2.
@@ -433,6 +599,19 @@ pub async fn tick(cfg: &Config, l1: &L1, evm: &EvmRpc, state: &mut State) -> Res
     let pp = Hash::from_slice(&info.pruning_point_hash.as_bytes());
     let orphan_daa: u64 = std::env::var("L1_ORPHAN_DAA").ok().and_then(|v| v.parse().ok()).unwrap_or(600);
 
+    // X-9: deposit yang sudah dikreditkan tetap dicek blok asalnya. Reorg lebih dalam
+    // dari `min_conf` bisa membuat deposit lama orphan; relayer langsung fail-closed.
+    let cursor_before = state.reorg_check_cursor;
+    let newly_orphaned = reconcile_processed_reorg(l1, state).await?;
+    let reorg_dirty = newly_orphaned > 0 || state.reorg_check_cursor != cursor_before;
+    if state.has_unresolved_orphans() {
+        state.save(&cfg.state_path)?;
+        return Err(format!(
+            "L1 reorg: {} deposit orphan belum direkonsiliasi — deposit baru dan payout exit dihentikan",
+            state.unresolved_orphans().len()
+        ));
+    }
+
     // Kursor dari state. Bila dikenal dan masih di rantai virtual → jalur normal (backlog
     // dicicil CATCH_UP_CHUNK per tick). Kosong + jarak DAA melebar = kursor orphan (X-9);
     // Err = basi/ter-prune (X-3). Keduanya masuk jalur pemulihan dari pruning point.
@@ -444,6 +623,9 @@ pub async fn tick(cfg: &Config, l1: &L1, evm: &EvmRpc, state: &mut State) -> Res
                 if l1.cursor_orphan(from, info.virtual_daa_score, orphan_daa).await? {
                     eprintln!("WARN kursor {} orphan (jarak DAA > {}); rescan dari pruning point", state.last_sink, orphan_daa);
                 } else {
+                    if reorg_dirty {
+                        state.save(&cfg.state_path)?;
+                    }
                     return Ok(0); // sudah catch-up
                 }
             }
@@ -475,6 +657,9 @@ pub async fn tick(cfg: &Config, l1: &L1, evm: &EvmRpc, state: &mut State) -> Res
     let added = added_opt.expect("added sudah terisi");
     let chunk = next_chunk(&added, min_conf, CATCH_UP_CHUNK);
     if chunk.is_empty() {
+        if reorg_dirty {
+            state.save(&cfg.state_path)?;
+        }
         return Ok(0);
     }
     let found = l1.scan_blocks(chunk, cfg.bridge_l1_script.as_deref()).await?;
@@ -487,6 +672,8 @@ pub async fn tick(cfg: &Config, l1: &L1, evm: &EvmRpc, state: &mut State) -> Res
 }
 
 pub async fn run(cfg: Config) -> Result<(), String> {
+    // X-10: tolak daemon kedua sebelum menyentuh RPC/state. Lock dilepas saat proses exit.
+    let _singleton = lock_singleton(&cfg.state_path)?;
     if cfg.bridge_l1_script.is_none() {
         return Err("BRIDGE_L1_ADDRESS wajib diset: tanpa cek skrip tujuan, deposit bisa dicetak dari udara".into());
     }
@@ -772,6 +959,8 @@ mod tests {
         st.paid_exits.push(7);
         st.pending_exits.push(PendingExit { id: 8, txid: "deadbeef".into() });
         st.anchors.push(AnchorRecord { number: 40, hash: "11".repeat(32), state_root: "22".repeat(32), l1_txid: "txa".into(), l1_confirmed: true, l1_checkpoint: String::new() });
+        st.record_deposit("tx1", &"33".repeat(32), 1234);
+        st.reorg_check_cursor = 1;
         st.save(p).unwrap();
 
         let back = State::load(p).unwrap();
@@ -782,6 +971,61 @@ mod tests {
         assert_eq!(back.pending_exits.len(), 1);
         assert_eq!(back.pending_exits[0].txid, "deadbeef");
         assert_eq!(back.anchors, st.anchors);
+        assert_eq!(back.deposits, st.deposits);
+        assert_eq!(back.reorg_check_cursor, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deposit_orphan_menahan_payout_sampai_resolved() {
+        let mut st = State::default();
+        st.record_deposit("tx1", &"aa".repeat(32), 100);
+        st.record_deposit("tx2", &"bb".repeat(32), 200);
+        assert!(!st.has_unresolved_orphans());
+        assert_eq!(st.mark_orphans(&["tx1".into()]), 1);
+        assert_eq!(st.mark_orphans(&["tx1".into()]), 0, "orphan idempoten");
+        assert!(st.has_unresolved_orphans());
+        assert_eq!(st.unresolved_orphans().len(), 1);
+        assert_eq!(st.unresolved_orphans()[0].txid, "tx1");
+        // record_deposit ulang tidak menimpa blok asal atau menghapus status orphan
+        st.record_deposit("tx1", &"cc".repeat(32), 999);
+        assert_eq!(st.deposits[0].block_hash, "aa".repeat(32));
+        assert!(st.deposits[0].orphaned);
+        st.deposits[0].resolved = true;
+        assert!(!st.has_unresolved_orphans(), "resolved membuka gerbang");
+        assert_eq!(st.unresolved_orphans().len(), 0);
+    }
+
+    #[test]
+    fn singleton_menolak_daemon_kedua() {
+        let dir = std::env::temp_dir().join(format!("relayer-singleton-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = dir.join("relayer.db");
+        let state = state.to_str().unwrap();
+        let first = lock_singleton(state).unwrap();
+        assert!(lock_singleton(state).is_err(), "daemon kedua harus ditolak");
+        drop(first);
+        assert!(lock_singleton(state).is_ok(), "setelah lock lepas boleh mengambil lagi");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrasi_processed_deposits_dari_db_lama() {
+        let dir = std::env::temp_dir().join(format!("relayer-state-deposit-migrasi-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("lama.db");
+        {
+            let c = rusqlite::Connection::open(&path).unwrap();
+            c.execute_batch(
+                "CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+                 CREATE TABLE processed(txid TEXT PRIMARY KEY);
+                 INSERT INTO processed VALUES ('txlama');",
+            )
+            .unwrap();
+        }
+        let st = State::load(path.to_str().unwrap()).unwrap();
+        assert_eq!(st.processed, vec!["txlama".to_string()]);
+        assert!(st.deposits.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

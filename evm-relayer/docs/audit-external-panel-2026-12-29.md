@@ -28,8 +28,8 @@ Tanggal: 29 Des 2026 · Peran: auditor eksternal · Status: **selesai; temuan te
 | X-6 | LOW | Solar F-8 (=C-3) | `paid_exits` ditandai setelah submit Ok tanpa konfirmasi L1 | `main.rs:326-341` | **DITAMBAL**: submit hanya menyisakan `pending`; `reconcile_pending_exits` memindah ke `paid` setelah tx payout terlihat di UTXO set L1 (dipanggil loop `run` + CLI `exits`) |
 | X-7 | MEDIUM | Solar F-9 (=B-4) | Payout exit 100% manual | tidak ada timer | **DITAMBAL**: `scripts/cel-auto-exit` + `systemd/celenium-l2-auto-exit.{service,timer}` tiap 5 menit (dry-run dulu; hanya memanggil `cel-spend` bila ada exit siap bayar) |
 | X-8 | LOW | Solar F-12 | `state.processed` dipangkas (`drain(..5000)` saat >10.000) → replay guard lama hilang | `relayer.rs` | **DIMITIGASI**: replay revert dicek on-chain `processedL1Tx(l1Txid)` (tambalan 29 Des) |
-| X-9 | HIGH | Solar F-4 | `last_sink` maju monoton; blok yang kemudian orphan tidak pernah di-rescan | desain `tick`/`added_since` | **BELUM** — butuh rollback ke common ancestor / `min_conf` depth; saat ini `L1_CONFIRM_DEPTH` adalah satu-satunya perisai |
-| X-10 | LOW | Solar F-3 | Instans relayer kedua / restart tumpang tindih bisa menulis state bersamaan | `flock` hanya menyerialisasi, tidak menolak instan kedua | **SEBAGIAN**: `flock` + reload per tick sudah ada; singleton check diusulkan |
+| X-9 | HIGH | Solar F-4 | `last_sink` maju monoton; blok yang kemudian orphan tidak pernah di-rescan | desain `tick`/`added_since` | **DITAMBAL SEBAGIAN (29 Des, malam 9)**: setiap deposit sukses dicatat `(txid, block_hash, daa_score)` di tabel `processed_deposits`; `reconcile_processed_reorg` rotasi 20 record/tick mengecek `block.verbose_data.is_chain_block` (ancestor sink L1) dan menandai `orphaned`; `tick` dan `exits` fail-closed sampai operator `resolve-orphan`. **Sisa:** V4 tidak bisa mendebit saldo native L2 milik penerima; rollback kredit yang sudah dibelanjakan butuh V5 escrow/bond atau rekonsiliasi manual. |
+| X-10 | LOW | Solar F-3 | Instans relayer kedua / restart tumpang tindih bisa menulis state bersamaan | `flock` hanya menyerialisasi, tidak menolak instan kedua | **DITAMBAL**: `lock_singleton` memakai `try_lock` non-blocking pada `<state>.run.lock` + PID; `run` menolak daemon kedua sebelum RPC/state, CLI tetap memakai `lock_state` blocking; test `singleton_menolak_daemon_kedua` |
 | X-D1 | — | Solar F-1 (klaim Critical) | "`totalLocked` tidak pernah turun / `accountingOk` rusak setelah exit" | **SALAH BACA**: `deposit` mengirim `amount` keluar (`to.call{value: amount}`) sambil `totalLocked += amount`, dan `requestExit` menambah `msg.value` sambil `totalLocked -= amount` → `balance + totalLocked` tetap; `accountingOk()=true` on-chain | **DITOLAK** (false positive) |
 | X-D2 | — | Solar F-5 | "deposit hanya memeriksa output-0, nilai total tidak dicek" | `entry_from_tx` (`l1.rs:412-427`) mensyaratkan output-0 = `amount` DAN skripnya = skrip bridge; output lain = kembalian pengirim | **DITOLAK** (bukan temuan) |
 
@@ -44,7 +44,7 @@ terkunci; ditambah X-3), **C-4** (`nonce` tidak di-enforce), **C-5** (`ecrecover
 idempoten, state DB ber-lock, fail-closed state, payout otomatis bertimer. Blokir utama yang tersisa:
 
 1. **X-3** — kehilangan deposit saat cursor kosong/pruned (butuh rescan penuh);
-2. **X-9** — reorg L1 belum ditangani (cursor monoton);
+2. **X-9** — deteksi deposit orphan + freeze sudah ada, tetapi rollback kredit L2 yang sudah terpakai butuh V5 escrow/bond;
 3. **C-1/C-4/C-5** — perbaikan kontrak butuh deploy V4 (pull-pattern / `try` + gas, enforcement nonce, low-s);
 4. **B-2** — 2-dari-2 belum terkompartemen (relayer & signer satu host);
 5. **B-5** — suplai L2 belum terikat ke lock L1;
@@ -68,7 +68,7 @@ di-scope per relayer (`mapping(address => uint64)`), ditambah test rotasi.
 | C-4 | **DITAMBAL di V4** | `require(nonce > _lastDepositNonce[msg.sender])`; test `test_c4_nonce_must_strictly_increase`, `test_c4_nonce_scoped_per_relayer_survives_rotation` |
 | C-5 | **DITAMBAL di V4** | low-s `require(uint256(s) <= n/2)`; test `test_c5_high_s_signature_rejected` |
 | X-3 | **DITAMBAL** | `tick` saat kursor tak dikenal/ter-prune → `added_since(pruning_point_hash)` + dicicil `CATCH_UP_CHUNK` per tick (bukan `scan_recent` `span` blok); `scan_recent` tinggal jalur terakhir bila pruning point gagal |
-| X-9 | **SEBAGIAN** | kursor orphan (balasan kosong + jarak `virtual_daa_score` vs `daa_score` kursor > `L1_ORPHAN_DAA`, default 600) terdeteksi → rescan dari pruning point; rollback kredit yang sudah terlanjur di L2 untuk reorg lebih dalam dari `min_conf` belum ada |
+| X-9 | **SEBAGIAN (diperketat 2x)** | `L1_MIN_CONFIRM=200` di credstore; kursor orphan `L1_ORPHAN_DAA=600`; tiap deposit sukses kini dicatat blok asalnya dan dicek ulang `is_chain_block` (rotasi 20/tick) → orphan memicu fail-closed pada `tick` + `exits`; CLI `orphans`/`resolve-orphan`. Rollback saldo native L2 yang sudah diterima pengguna tetap tidak bisa dilakukan V4; butuh V5 escrow/bond atau rekonsiliasi operator. |
 | B-5 | **SEBAGIAN** | premine 1,0 CEN ada di `0x9fE4…a6e0` (bukan kunci yang dipegang; alamat genesis); tidak dapat disapu tanpa kunci; backing L1 untuk suplai L2 tetap 0 → gerbang terbuka |
 
 **V4 live (chain 13371, 29 Des 2026):** `0xaD69E2ff5cf8516DB670452e8Ed0260d876D466d` (deploy tx
@@ -85,7 +85,7 @@ sebagai dana terhenti di V3.
 | ID | Status | Bukti |
 |---|---|---|
 | B-2 | **SEBAGIAN BESAR** | `celenium-l2-signer-prod.service` (user `celenium-signer`, credstore `signer-prod.env.cred`, bind 127.0.0.1:18555, token); signer hanya tanda-tangani `depositDigest` V4 chain 13371 dengan batas amount; `SIGNER_EVM_KEY` dihapus dari credstore relayer (dicek: jumlah 0); uji curl token salah 401, token benar → sig yang diverifikasi `cast wallet verify --no-hash` = signer `0x2Aaa…C0d1`, digest = `depositDigest()` on-chain. Residual: satu host. |
-| X-9 | **SEBAGIAN (diperketat)** | `L1_MIN_CONFIRM=200` di credstore (dari default 6); deteksi orphan `L1_ORPHAN_DAA=600`; rollback kredit L2 untuk reorg >200 blok belum ada. |
+| X-9 | **SEBAGIAN (deteksi + freeze)** | `L1_MIN_CONFIRM=200`; tx deposit sukses menyimpan `block_hash`/`daa_score` di `processed_deposits`; rotasi 20/tick memeriksa `is_chain_block`; blok orphan → `CRITICAL`, `tick` berhenti (deposit baru ditahan) dan `exits` menolak payout sampai `resolve-orphan --yes`. Belum ada rollback saldo native L2 (mustahil di V4 tanpa kontrak baru). |
 | B-5 | **TERBUKA (terukur)** | `scripts/supply-audit.py`: genesis 1,6 CEN (1,0 di `0x9fE4…a6e0` tanpa kunci), V4 pool 0,06, V3 terhenti 0,06, cadangan L1 0 → selisih 1,6 CEN. |
 | C-1/C-4/C-5 | **AKTIF di V4** | V4 `0xaD69…466d` dipakai relayer (`BRIDGE_ADDRESS`), V3 paused. |
 
@@ -151,3 +151,27 @@ relayer↔signer.
   `9c722397…`) confirmed setelah blok L1 berikutnya; 29 unit test lulus. Residual: belum
   ZK/state proof; L1 sempat jeda blok ~13 menit (17:00–17:13 UTC) yang menunda konfirmasi anchor
   (gerbang fail-closed menahan payout).
+
+
+### 5g. X-9 + X-10 — deteksi deposit orphan & singleton daemon (29 Des, malam 9)
+
+- `processed_deposits(txid, block_hash, daa_score, orphaned, resolved)` mencatat blok asal
+  setiap deposit sukses; `reconcile_processed_reorg` merotasi 20 record/tick dan memeriksa
+  `is_chain_block` L1. Blok orphan → `CRITICAL`; `tick` berhenti dan `exits` menolak payout
+  sampai `resolve-orphan <txid> --yes`. CLI `orphans` menampilkan OPEN/RESOLVED.
+- Batas: ini containment, bukan rollback saldo native L2 (V4 tidak bisa mendebit saldo
+  pengguna); deposit lama tanpa `block_hash` tidak terverifikasi ulang.
+- X-10: `lock_singleton` (`try_lock` `<state>.run.lock` + PID) menolak daemon relayer kedua;
+  CLI tetap memakai `lock_state` blocking. Live di VPS produksi: binary SHA-256
+  `9cc2e5d9…` aktif, tabel `processed_deposits` ada, backup `.bak-20261230-x9`.
+
+### 5h. Groth16 proof fixture + verifier EVM (29 Des, malam 10)
+
+- Proof VPS selesai 20:44 UTC: 356 byte, `PROOF VALID`; artefak di
+  `evm-relayer/sp1-verifier/fixtures/`. Kontrak resmi SP1 v6.1.0 (`SP1VerifierGroth16`,
+  `Groth16Verifier`) di-vendor; `forge test` 3/3 lulus dengan proof asli, tolak public values
+  diubah, tolak vkey salah.
+- **Bukan trustless:** `guest-l1-deposit` masih menerima input fixture (chain 13370,
+  amount 5.000.000, `l1_txid 3ee945…`, `l1_block_hash 0x11…`, confirmations 6) dan
+  `header_committed` masih placeholder; belum verifikasi header/inclusion L1. Payout tetap
+  memakai gerbang anchor C-lite.
