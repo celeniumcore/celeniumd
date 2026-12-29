@@ -35,7 +35,7 @@ yang harus hijau sebelum CEN L2 dipakai orang lain. Tidak ada klaim tanpa perint
 | Explorer (g4c) | `https://celenium.web.id/explorer` (14 Des) |
 | readiness.html (g5) | `https://celenium.web.id/readiness.html` (15 Des) |
 | Preflight | `scripts/preflight-mainnet.sh` hijau untuk genesis prod |
-| Tambalan audit 29 Des | state DB ber-lock + reload per tick, replay check `processedL1Tx`, filter `l2_chain_id`, peringatan debu; 56 test lulus (`cargo test -p celenium-evm-relayer`) |
+| Tambalan audit 29 Des | state DB ber-lock + reload per tick, replay check `processedL1Tx`, filter `l2_chain_id`, peringatan debu; 56 test lulus; binary VPS sha256 `cd7605a3…`, unit `active` |
 
 ## Gerbang tersisa (29 Des 2026)
 
