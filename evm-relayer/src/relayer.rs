@@ -11,8 +11,12 @@ pub struct Config {
     pub wrpc: String,
     pub evm_rpc: String,
     pub evm_key: [u8; 32],
-    /// Kunci kedua (EIP-712 signer) untuk deposit 2-dari-2 V3; None = mode V2.
+    /// Kunci kedua (EIP-712 signer) lokal; None = pakai SIGNER_URL atau mode V2.
     pub signer_evm_key: Option<[u8; 32]>,
+    /// B-2: URL layanan signer terpisah (mis. http://127.0.0.1:18555/sign).
+    pub signer_url: Option<String>,
+    /// Token untuk header x-signer-token bila signer mewajibkannya.
+    pub signer_token: Option<String>,
     pub bridge: [u8; 20],
     pub l2_chain_id: u64,
     pub state_path: String,
@@ -191,21 +195,35 @@ pub async fn relay_deposit(cfg: &Config, evm: &EvmRpc, l1_txid: &Hash, dep: &Dep
     if amount_wei > u64::MAX as u128 {
         return Err(format!("amount {amount_wei} wei melebihi uint64"));
     }
-    let data = match cfg.signer_evm_key {
-        Some(sk_signer) => {
-            let sks = secp256k1::SecretKey::from_slice(&sk_signer).map_err(|e| e.to_string())?;
-            let digest = crate::evm::deposit_digest_v3(
-                cfg.l2_chain_id,
-                &cfg.bridge,
-                &l1_txid.as_bytes(),
-                &dep.l2_address,
-                amount_wei as u64,
-                nonce,
-            );
-            let sig = crate::evm::sign_digest(&sks, &digest);
-            crate::evm::deposit_calldata_v3(&l1_txid.as_bytes(), &dep.l2_address, amount_wei as u64, nonce, &sig)
+    let data = if let Some(url) = cfg.signer_url.as_deref() {
+        // B-2: kunci signer tak ada di proses ini; minta tanda tangan ke layanan signer.
+        let sig = crate::evm::remote_sign_deposit(
+            url,
+            cfg.signer_token.as_deref(),
+            &l1_txid.as_bytes(),
+            &dep.l2_address,
+            amount_wei as u64,
+            nonce,
+        )
+        .map_err(|e| format!("signer jauh: {e}"))?;
+        crate::evm::deposit_calldata_v3(&l1_txid.as_bytes(), &dep.l2_address, amount_wei as u64, nonce, &sig)
+    } else {
+        match cfg.signer_evm_key {
+            Some(sk_signer) => {
+                let sks = secp256k1::SecretKey::from_slice(&sk_signer).map_err(|e| e.to_string())?;
+                let digest = crate::evm::deposit_digest_v3(
+                    cfg.l2_chain_id,
+                    &cfg.bridge,
+                    &l1_txid.as_bytes(),
+                    &dep.l2_address,
+                    amount_wei as u64,
+                    nonce,
+                );
+                let sig = crate::evm::sign_digest(&sks, &digest);
+                crate::evm::deposit_calldata_v3(&l1_txid.as_bytes(), &dep.l2_address, amount_wei as u64, nonce, &sig)
+            }
+            None => deposit_calldata(&l1_txid.as_bytes(), &dep.l2_address, amount_wei as u64, nonce),
         }
-        None => deposit_calldata(&l1_txid.as_bytes(), &dep.l2_address, amount_wei as u64, nonce),
     };
     let (mut tip, mut max_fee) = evm.fee_suggest(cfg.tip, cfg.max_fee).await?;
     let mut txid = String::new();

@@ -573,6 +573,64 @@ impl EvmRpc {
     }
 }
 
+/// Klien HTTP minimal ke layanan signer terpisah (B-2). Hanya butuh localhost/HTTP polos.
+pub fn remote_sign_deposit(
+    url: &str,
+    token: Option<&str>,
+    l1_txid: &[u8; 32],
+    to: &[u8; 20],
+    amount: u64,
+    nonce: u64,
+) -> Result<[u8; 65], String> {
+    use std::io::{Read, Write};
+    let rest = url.strip_prefix("http://").ok_or("SIGNER_URL harus diawali http://")?;
+    let (host_port, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/sign"),
+    };
+    let addr = if host_port.contains(':') {
+        host_port.to_string()
+    } else {
+        format!("{host_port}:80")
+    };
+    let body = serde_json::json!({
+        "l1Txid": format!("0x{}", hex::encode(l1_txid)),
+        "to": format!("0x{}", hex::encode(to)),
+        "amount": amount,
+        "nonce": nonce,
+    })
+    .to_string();
+    let mut req = format!(
+        "POST {path} HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+        body.len()
+    );
+    if let Some(t) = token {
+        req.push_str(&format!("x-signer-token: {t}\r\n"));
+    }
+    req.push_str("\r\n");
+    req.push_str(&body);
+    let mut s = std::net::TcpStream::connect(&addr).map_err(|e| format!("signer connect {addr}: {e}"))?;
+    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+    let _ = s.set_write_timeout(Some(std::time::Duration::from_secs(10)));
+    s.write_all(req.as_bytes()).map_err(|e| format!("signer write: {e}"))?;
+    let mut resp = String::new();
+    s.read_to_string(&mut resp).map_err(|e| format!("signer read: {e}"))?;
+    let (head, rbody) = resp.split_once("\r\n\r\n").ok_or("balasan signer tanpa body")?;
+    let status = head.lines().next().unwrap_or("");
+    if !status.contains(" 200 ") {
+        return Err(format!("signer menolak: {} {}", status, rbody.trim()));
+    }
+    let v: serde_json::Value = serde_json::from_str(rbody).map_err(|e| format!("signer json: {e}"))?;
+    let sig_hex = v.get("sig").and_then(|x| x.as_str()).ok_or("signer tanpa field sig")?;
+    let d = hex::decode(sig_hex.trim_start_matches("0x")).map_err(|e| format!("sig signer: {e}"))?;
+    if d.len() != 65 {
+        return Err(format!("sig signer {} byte (harus 65)", d.len()));
+    }
+    let mut sig = [0u8; 65];
+    sig.copy_from_slice(&d);
+    Ok(sig)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

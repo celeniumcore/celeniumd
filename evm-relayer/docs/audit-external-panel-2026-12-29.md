@@ -78,3 +78,17 @@ totalCap 1.000 CEN); pool didanai 0,06 CEN dari saldo L2 relayer (tx `0xb09122f6
 di credstore VPS diarahkan ke V4 (backup `/root/relayer-prod.env.cred.bak-v3`), relayer restart
 `active`. Dana 0,06 CEN yang masih di V3 tidak punya jalur keluar (tanpa deposit baru) — dicatat
 sebagai dana terhenti di V3.
+
+
+## 5. Update 29 Des 2026 (malam, lanjutan)
+
+| ID | Status | Bukti |
+|---|---|---|
+| B-2 | **SEBAGIAN BESAR** | `celenium-l2-signer-prod.service` (user `celenium-signer`, credstore `signer-prod.env.cred`, bind 127.0.0.1:18555, token); signer hanya tanda-tangani `depositDigest` V4 chain 13371 dengan batas amount; `SIGNER_EVM_KEY` dihapus dari credstore relayer (dicek: jumlah 0); uji curl token salah 401, token benar → sig yang diverifikasi `cast wallet verify --no-hash` = signer `0x2Aaa…C0d1`, digest = `depositDigest()` on-chain. Residual: satu host. |
+| X-9 | **SEBAGIAN (diperketat)** | `L1_MIN_CONFIRM=200` di credstore (dari default 6); deteksi orphan `L1_ORPHAN_DAA=600`; rollback kredit L2 untuk reorg >200 blok belum ada. |
+| B-5 | **TERBUKA (terukur)** | `scripts/supply-audit.py`: genesis 1,6 CEN (1,0 di `0x9fE4…a6e0` tanpa kunci), V4 pool 0,06, V3 terhenti 0,06, cadangan L1 0 → selisih 1,6 CEN. |
+| C-1/C-4/C-5 | **AKTIF di V4** | V4 `0xaD69…466d` dipakai relayer (`BRIDGE_ADDRESS`), V3 paused. |
+
+**B-2 residual:** signer & relayer masih satu VPS; kompartemen sejati 2-dari-2 butuh signer di
+host/HSM terpisah dengan jaring pengaman (signer offline → deposit macet, exit tetap lewat jalur
+owner).

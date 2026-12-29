@@ -43,7 +43,7 @@ yang harus hijau sebelum CEN L2 dipakai orang lain. Tidak ada klaim tanpa perint
 |---|---|---|
 | Fase A — verifikasi bukti L1 di kontrak | BELUM (keputusan owner: tidak dilanjut) | Verifikasi PoW di Solidity tidak praktis → jalur SP1 (`depositWithProof`) ditinggalkan; diganti V3 2-dari-2. Lihat `docs/audit-bridge-v3-non-zk-2026-12-29.md`. |
 | Fase C — payout L2→L1 hanya untuk exit di state root L2 yang di-anchor | BELUM | — |
-| Fase B — pemisahan peran kunci | SEBAGIAN | V3: owner/relayer/signer = 3 alamat berbeda, tetapi relayer & signer satu host + satu credstore (temuan B-2 audit). |
+| Fase B — pemisahan peran kunci | SEBAGIAN (B-2 diperkuat 29 Des malam) | V4 owner/relayer/signer = 3 alamat berbeda; signer kini proses + user + credstore sendiri (`celenium-l2-signer-prod`, 127.0.0.1:18555, token, hanya menandatangani depositDigest V4 dengan batas amount); `SIGNER_EVM_KEY` sudah dihapus dari credstore relayer. Residual: masih satu host (belum host/HSM kedua). |
 | Bukti Groth16 SP1 | DIHENTIKAN | 29 Des: prove crash di WSL; jalur ZK ditinggalkan. |
 | Audit pihak ketiga | BELUM | eksternal (aktor: owner); fuzz/invariant internal bukan pengganti |
 | Kunci relayer tidak di disk polos | SEBAGIAN | 29 Des: systemd credential terenkripsi (`/etc/credstore.encrypted/relayer-prod.env.cred` + `LoadCredentialEncrypted`), plaintext di-`shred`. Bukan KMS/HSM. |
@@ -112,3 +112,24 @@ Bukti eksekusi (terverifikasi di VPS):
 - **B-5:** premine 1,0 CEN di `0x9fE4…a6e0` (tanpa kunci di tangan operator) tetap tidak likuid;
   backing L1 suplai L2 = 0 → belum hijau.
 - **Sisa gerbang:** B-2, B-5, X-9 (rollback dalam), Fase A/C, audit manusia, sequencer/finality, liveness L1.
+
+
+## Addendum 29 Des 2026 (malam, lanjutan) — B-2 kompartemen signer, X-9 diperketat, audit suplai
+
+- **B-2 (diperkuat):** layanan `celenium-evm-relayer signer` berjalan sebagai unit terpisah
+  `celenium-l2-signer-prod.service` (user `celenium-signer`, credstore sendiri
+  `/etc/credstore.encrypted/signer-prod.env.cred`, bind `127.0.0.1:18555`, wajib header
+  `x-signer-token`). Signer hanya mau menandatangani `depositDigest` untuk chain 13371 + bridge V4
+  dengan `amount <= 0,1 CEN` (bukan penandatangan digest bebas). Relayer memanggil lewat
+  `SIGNER_URL=http://127.0.0.1:18555/sign`; `SIGNER_EVM_KEY` dihapus dari credstore relayer.
+  Bukti: digest dari signer sama dengan `depositDigest()` on-chain untuk input uji, dan
+  `cast wallet verify --no-hash` → `Validation succeeded. Address 0x2Aaa…C0d1 signed this message.`
+  Token salah → HTTP 401. Test `cargo test`: **62 lulus** (27 + 35). Residual: satu host.
+- **X-9 (diperketat):** `L1_MIN_CONFIRM=200` di credstore relayer (sebelumnya default 6) sehingga
+  deposit baru di-relay setelah 200 blok virtual; `L1_ORPHAN_DAA=600` untuk deteksi kursor orphan.
+  Rollback kredit L2 untuk reorg > 200 blok tetap belum ada (dicatat terbuka).
+- **B-5:** skrip audit `evm-relayer/scripts/supply-audit.py` (stdlib). Hasil 29 Des malam:
+  genesis L2 1,6 CEN (1,0 di `0x9fE4…a6e0`, 0,5 relayer, 0,1 owner); V4 pool 0,06 CEN
+  (`accountingOk=true`), V3 terhenti 0,06 CEN; cadangan L1 terkunci 0 → **B-5 TERBUKA**.
+- **Sisa gerbang:** B-2 residual (host/HSM kedua), B-5 (cadangan L1), X-9 rollback dalam,
+  Fase A/C, audit manusia, sequencer/finality, liveness L1.

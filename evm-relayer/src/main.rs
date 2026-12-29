@@ -12,6 +12,7 @@ pub mod evm;
 pub mod l1;
 pub mod payload;
 pub mod relayer;
+pub mod signer;
 
 use relayer::Config;
 
@@ -49,6 +50,10 @@ fn config_from_env() -> Result<Config, String> {
         }
         Err(_) => None,
     };
+    // B-2: bila SIGNER_URL diset, tanda tangan diambil dari layanan signer terpisah
+    // (kunci signer tidak ada di proses relayer). SIGNER_EVM_KEY lokal tinggal fallback.
+    let signer_url = std::env::var("SIGNER_URL").ok().filter(|s| !s.is_empty());
+    let signer_token = std::env::var("SIGNER_TOKEN").ok().filter(|s| !s.is_empty());
     let bridge_hex = std::env::var("BRIDGE_ADDRESS").unwrap_or_else(|_| "0".repeat(40));
     let bb = hex::decode(&bridge_hex[bridge_hex.len() - 40..]).map_err(|e| format!("BRIDGE_ADDRESS: {e}"))?;
     let mut bridge = [0u8; 20];
@@ -58,6 +63,8 @@ fn config_from_env() -> Result<Config, String> {
         evm_rpc: std::env::var("EVM_RPC").unwrap_or_else(|_| "http://127.0.0.1:8545".into()),
         evm_key,
         signer_evm_key,
+        signer_url,
+        signer_token,
         bridge,
         l2_chain_id: std::env::var("L2_CHAIN_ID").ok().and_then(|s| s.parse().ok()).unwrap_or(1337),
         state_path: std::env::var("RELAYER_STATE").unwrap_or_else(|_| "relayer-state.db".into()),
@@ -133,6 +140,13 @@ fn main() {
                     Err(e) => println!("scan error: {e}"),
                 }
             });
+            0
+        }
+        "signer" => {
+            if let Err(e) = signer::serve() {
+                eprintln!("signer gagal: {e}");
+                std::process::exit(1);
+            }
             0
         }
         "run" => {
