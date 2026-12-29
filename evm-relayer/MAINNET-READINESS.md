@@ -43,7 +43,7 @@ yang harus hijau sebelum CEN L2 dipakai orang lain. Tidak ada klaim tanpa perint
 |---|---|---|
 | Fase A — verifikasi bukti L1 di kontrak | BELUM (keputusan owner: tidak dilanjut) | Verifikasi PoW di Solidity tidak praktis → jalur SP1 (`depositWithProof`) ditinggalkan; diganti V3 2-dari-2. Lihat `docs/audit-bridge-v3-non-zk-2026-12-29.md`. |
 | Fase C — payout L2→L1 hanya untuk exit di state root L2 yang di-anchor | BELUM | — |
-| Fase B — pemisahan peran kunci | SEBAGIAN (B-2 diperkuat 29 Des malam) | V4 owner/relayer/signer = 3 alamat berbeda; signer kini proses + user + credstore sendiri (`celenium-l2-signer-prod`, 127.0.0.1:18555, token, hanya menandatangani depositDigest V4 dengan batas amount); `SIGNER_EVM_KEY` sudah dihapus dari credstore relayer. Residual: masih satu host (belum host/HSM kedua). |
+| Fase B — pemisahan peran kunci | SEBAGIAN (B-2 lintas host 29 Des) | V4 owner/relayer/signer = 3 alamat berbeda; signer kini berjalan di **host kedua (WSL)** lewat reverse SSH tunnel `127.0.0.1:18555` ke VPS, token header, hanya menandatangani depositDigest V4 (chain 13371, batas amount); kunci signer **tidak ada lagi di VPS** (credstore signer, unit, skrip, dan backup credstore berisi kunci sudah dihapus/shred). Residual: WSL = desktop pribadi (liveness saat laptop mati), bukan HSM. |
 | Bukti Groth16 SP1 | DIHENTIKAN | 29 Des: prove crash di WSL; jalur ZK ditinggalkan. |
 | Audit pihak ketiga | BELUM | eksternal (aktor: owner); fuzz/invariant internal bukan pengganti |
 | Kunci relayer tidak di disk polos | SEBAGIAN | 29 Des: systemd credential terenkripsi (`/etc/credstore.encrypted/relayer-prod.env.cred` + `LoadCredentialEncrypted`), plaintext di-`shred`. Bukan KMS/HSM. |
@@ -133,3 +133,20 @@ Bukti eksekusi (terverifikasi di VPS):
   (`accountingOk=true`), V3 terhenti 0,06 CEN; cadangan L1 terkunci 0 → **B-5 TERBUKA**.
 - **Sisa gerbang:** B-2 residual (host/HSM kedua), B-5 (cadangan L1), X-9 rollback dalam,
   Fase A/C, audit manusia, sequencer/finality, liveness L1.
+
+
+## Addendum 29 Des 2026 (malam 3) — signer pindah ke host kedua (WSL)
+
+- **B-2 lintas host:** `evm-relayer/scripts/wsl-signer-up.sh` menjalankan
+  `celenium-evm-relayer signer` di WSL + `ssh -N -R 127.0.0.1:18555:127.0.0.1:18555` ke VPS
+  (`~/.celenium-keys/signer-prod.env`, mode 600, muat `SIGNER_EVM_KEY` + token).
+  Relayer VPS tetap memanggil `SIGNER_URL=http://127.0.0.1:18555/sign`; tunnel yang meneruskan.
+  Bukti: `/health` via tunnel → `{"chainId":13371,"ok":true}`; POST `/sign` → digest
+  `0x0ed2adc3…ca95` + sig `0xa07223d4…de91b` identik dengan uji sebelumnya; token salah → 401;
+  `cast wallet verify --no-hash` → signer `0x2Aaa…C0d1`; relayer `active` setelah restart.
+- **Di VPS dihapus:** unit `celenium-l2-signer-prod`, `run-signer-prod.sh`,
+  `/etc/credstore.encrypted/signer-prod.env.cred`, dan backup `relayer-prod.env.cred.bak-v3` /
+  `bak-v4-presplit` (berisi kunci signer lama) — `shred -u`; sisa credstore: hanya
+  `relayer-prod.env.cred` (tanpa `SIGNER_EVM_KEY`).
+- **Residual B-2:** WSL adalah laptop/desktop operator — bila mati, deposit baru berhenti
+  (exit tetap jalan); belum HSM/host khusus selalu-online.

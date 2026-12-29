@@ -92,3 +92,14 @@ sebagai dana terhenti di V3.
 **B-2 residual:** signer & relayer masih satu VPS; kompartemen sejati 2-dari-2 butuh signer di
 host/HSM terpisah dengan jaring pengaman (signer offline → deposit macet, exit tetap lewat jalur
 owner).
+
+
+### 5b. Pindah signer ke host kedua (WSL) — 29 Des malam
+
+Signer dipindah dari VPS ke WSL (host kedua) lewat `scripts/wsl-signer-up.sh` + reverse SSH
+tunnel `127.0.0.1:18555`. VPS: unit signer, wrapper, credstore `signer-prod.env.cred`, dan backup
+credstore lama (yang memuat `SIGNER_EVM_KEY`) sudah dihapus (`shred -u`); credstore relayer tidak
+memuat kunci signer. Uji lewat tunnel: `/health` OK, `/sign` menghasilkan digest+sig identik
+(`0x0ed2adc3…` / `0xa07223d4…`), token salah 401, `cast wallet verify --no-hash` = signer
+`0x2Aaa…C0d1`. Residual: WSL = desktop pribadi (liveness), belum HSM; token signer dipakai bersama
+relayer↔signer.
