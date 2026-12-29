@@ -42,7 +42,7 @@ yang harus hijau sebelum CEN L2 dipakai orang lain. Tidak ada klaim tanpa perint
 | Gerbang | Status | Catatan |
 |---|---|---|
 | Fase A — verifikasi bukti L1 di kontrak | BELUM (keputusan owner: tidak dilanjut) | Verifikasi PoW di Solidity tidak praktis → jalur SP1 (`depositWithProof`) ditinggalkan; diganti V3 2-dari-2. Lihat `docs/audit-bridge-v3-non-zk-2026-12-29.md`. |
-| Fase C — payout L2→L1 hanya untuk exit di state root L2 yang di-anchor | BELUM | — |
+| Fase C — payout L2→L1 hanya untuk exit di state root L2 yang di-anchor | SEBAGIAN (C-lite, 29 Des malam 7) | payout exit digerbangi anchor DA yang tercatat + cek canonical hash/stateRoot L2; fail-stop anchor saat reorg; belum verifikasi ZK |
 | Fase B — pemisahan peran kunci | SEBAGIAN (B-2 lintas host 29 Des) | V4 owner/relayer/signer = 3 alamat berbeda; signer kini berjalan di **host kedua (WSL)** lewat reverse SSH tunnel `127.0.0.1:18555` ke VPS, token header, hanya menandatangani depositDigest V4 (chain 13371, batas amount); kunci signer **tidak ada lagi di VPS** (credstore signer, unit, skrip, dan backup credstore berisi kunci sudah dihapus/shred). Residual: WSL = desktop pribadi (liveness saat laptop mati), bukan HSM. |
 | Bukti Groth16 SP1 | DIHENTIKAN | 29 Des: prove crash di WSL; jalur ZK ditinggalkan. |
 | Audit pihak ketiga | BELUM | eksternal (aktor: owner); fuzz/invariant internal bukan pengganti |
@@ -50,7 +50,7 @@ yang harus hijau sebelum CEN L2 dipakai orang lain. Tidak ada klaim tanpa perint
 | Sequencer/finality publik | SEBAGIAN | failover kedua ada (g4a); model multi-sequencer + finality belum disepakati |
 | Anchor DA hidup | HIJAU (29 Des) | saldo L1 relayer diisi 0,5 CEN dari faucet (`5a9ac977…`); anchor blok 350.100 terkirim `10baaf1c…` |
 | Saldo L1 relayer cukup untuk payout exit | HIJAU (29 Des) | 0,5 CEN (1 UTXO; perlu split sebelum payout exit — `cel-spend split mainnet`) |
-| Exit payout otomatis | BELUM | masih manual via `cel-spend exits --submit` (temuan B-4) |
+| Exit payout otomatis | HIJAU (B-4) | `cel-auto-exit.timer` aktif tiap 5 menit; wrapper memanggil `cel-spend exits 0 --submit` |
 | Keputusan dana kontrak lama (g2a) | SELESAI | Opsi A (29 Des) — `docs/stranded-funds-decision.md` |
 | Liveness L1 (produksi blok) | PERHATIAN | 29 Des: blok L1 datang berketak-ketak (jeda menit) dengan 1 worker ±97 kH/s; perlu dipantau sebelum mainnet |
 
@@ -199,3 +199,28 @@ Bukti eksekusi (terverifikasi di VPS):
   pool V4 0,06); cadangan L1 0,499898 CEN → coverage **8,18×**, B-5 HIJAU tanpa caveat
   "alamat tanpa kunci" (premine sudah dibakar). Address 0x5FbD/0xe7f1 dibuat tanpa code/saldo
   (sisa replay, kosong).
+
+
+## Addendum 29 Des 2026 (malam 7) — Fase C-lite: payout exit digerbangi anchor DA L2
+
+- **Kode relayer (`src/relayer.rs`, `src/main.rs`):**
+  - `AnchorRecord {number, hash, state_root, l1_txid}` disimpan di tabel SQLite `anchors`
+    (schema dibuat otomatis; load/save roundtrip diuji).
+  - `anchor_tick` menolak anchor baru (fail-stop) bila anchor tercatat sebelumnya tidak cocok
+    lagi dengan chain L2 kanonik (hash/stateRoot berbeda = reorg L2).
+  - Subcommand `exits` menunda payout bila blok exit belum tercakup anchor; bila anchor ada,
+    `eth_getBlockByNumber(anchor.number)` harus menghasilkan hash & stateRoot yang sama persis
+    dengan record anchor. Gagal/beda = payout ditolak (`CRITICAL ... reorg?`). `--force` tidak
+    melewati gerbang ini.
+  - Test: `cargo test --lib` 28 passed (baru: `anchor_for_exit_pilih_anchor_pertama_yang_mencakup`,
+    roundtrip anchor di SQLite).
+- **Deploy & bukti live (29 Des 16:01 UTC):** binary release `sha256 445901ab…` dipasang di
+  `/opt/celenium-l2/celenium-evm-relayer` (backup `.bak-*`), unit `celenium-l2-relayer-prod`
+  active. Anchor pertama pasca-upgrade: blok L2 **372536**, hash `0a560d5d…`, stateRoot
+  `88fd5e92…`, tx L1 `8af32237…`; record muncul di tabel `anchors` dan cocok dengan
+  `cast block 372536` (hash `0x0a560d5d…` / stateRoot `0x88fd5e92…`).
+- **Batas jujur:** ini bukan trustless ZK — relayer tetap yang menyusun anchor & payout; yang
+  dikunci sekarang adalah urutan bukti (anchor L2 harus sudah terkirim ke L1 dan masih kanonik
+  sebelum exit dibayar). Anchor dianggap sah setelah `submit_transaction` diterima L1 (belum
+  dicek ulang terhadap blok L1 terkonfirmasi); verifikasi ZK/state-proof dan audit pihak ketiga
+  tetap gerbang mainnet.

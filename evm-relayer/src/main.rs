@@ -318,6 +318,28 @@ fn main() {
                             continue;
                         }
                     }
+                    // Fase C-lite: payout hanya sah bila blok exit tercakup anchor DA yang
+                    // sudah dikirim ke L1 DAN hash/stateRoot anchor itu masih cocok dengan
+                    // chain L2 canonik. Reorg / belum anchor = tunda (fail-closed).
+                    let Some(exit_block) = lg["blockNumber"].as_str().and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok()) else {
+                        println!("exit {id}: log tanpa blockNumber, dilewati");
+                        continue;
+                    };
+                    let Some(anchor) = relayer::anchor_for_exit(&st.anchors, exit_block) else {
+                        println!("exit {id}: menunggu anchor L2 (blok {exit_block} > anchor tercatat {})", st.last_anchor);
+                        continue;
+                    };
+                    match evm.block_header(anchor.number).await {
+                        Ok((n, h, r)) if n == anchor.number && hex::encode(h) == anchor.hash && hex::encode(r) == anchor.state_root => {}
+                        Ok(_) => {
+                            println!("exit {id}: CRITICAL anchor {} tidak cocok dengan chain L2 (reorg?) — payout ditolak", anchor.number);
+                            continue;
+                        }
+                        Err(e) => {
+                            println!("exit {id}: gagal verifikasi anchor {}: {e} — payout ditolak", anchor.number);
+                            continue;
+                        }
+                    }
                     let Some(dest) = l1_dest_from_bytes(&l1addr, prefix) else {
                         println!("exit {id}: alamat L1 tidak valid ({} B)", l1addr.len());
                         continue;

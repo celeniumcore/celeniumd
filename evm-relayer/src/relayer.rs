@@ -45,6 +45,17 @@ pub struct PendingExit {
     pub txid: String,
 }
 
+/// Satu anchor L2 yang sudah dikirim ke L1 (payload DA).
+/// Dipakai Fase C-lite: payout exit hanya sah bila blok exit tercakup anchor
+/// yang masih cocok dengan chain L2 canonik.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AnchorRecord {
+    pub number: u64,
+    pub hash: String,
+    pub state_root: String,
+    pub l1_txid: String,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct State {
     /// sink L1 yang sudah diproses (hex)
@@ -61,6 +72,15 @@ pub struct State {
     /// nomor blok L2 terakhir yang state root-nya sudah di-anchor ke L1
     #[serde(default)]
     pub last_anchor: u64,
+    /// riwayat anchor (number, hash, stateRoot, txid L1) untuk gerbang payout exit
+    #[serde(default)]
+    pub anchors: Vec<AnchorRecord>,
+}
+
+/// Anchor paling dekat yang mencakup `exit_block` (number >= exit_block).
+/// None = exit belum ter-anchor -> payout harus ditunda.
+pub fn anchor_for_exit(anchors: &[AnchorRecord], exit_block: u64) -> Option<&AnchorRecord> {
+    anchors.iter().filter(|a| a.number >= exit_block).min_by_key(|a| a.number)
 }
 
 impl State {
@@ -104,6 +124,18 @@ impl State {
         let rows =
             q.query_map([], |r| Ok(PendingExit { id: r.get::<_, i64>(0)? as u64, txid: r.get(1)? })).map_err(|e| e.to_string())?;
         st.pending_exits = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+        let mut q = c.prepare("SELECT number, hash, state_root, l1_txid FROM anchors ORDER BY number").map_err(|e| e.to_string())?;
+        let rows = q
+            .query_map([], |r| {
+                Ok(AnchorRecord {
+                    number: r.get::<_, i64>(0)? as u64,
+                    hash: r.get(1)?,
+                    state_root: r.get(2)?,
+                    l1_txid: r.get(3)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        st.anchors = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
         Ok(st)
     }
 
@@ -113,6 +145,7 @@ impl State {
         tx.execute("DELETE FROM processed", []).map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM paid_exits", []).map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM pending_exits", []).map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM anchors", []).map_err(|e| e.to_string())?;
         for p in &self.processed {
             tx.execute("INSERT OR IGNORE INTO processed(txid) VALUES (?1)", [p]).map_err(|e| e.to_string())?;
         }
@@ -122,6 +155,13 @@ impl State {
         for p in &self.pending_exits {
             tx.execute("INSERT OR REPLACE INTO pending_exits(id, txid) VALUES (?1, ?2)", rusqlite::params![p.id as i64, p.txid])
                 .map_err(|e| e.to_string())?;
+        }
+        for a in &self.anchors {
+            tx.execute(
+                "INSERT OR REPLACE INTO anchors(number, hash, state_root, l1_txid) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![a.number as i64, a.hash, a.state_root, a.l1_txid],
+            )
+            .map_err(|e| e.to_string())?;
         }
         for (k, v) in [("last_sink", self.last_sink.clone()), ("last_anchor", self.last_anchor.to_string())] {
             tx.execute("INSERT INTO meta(k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v", rusqlite::params![k, v])
@@ -137,6 +177,7 @@ CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS processed(txid TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS paid_exits(id INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS pending_exits(id INTEGER PRIMARY KEY, txid TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS anchors(number INTEGER PRIMARY KEY, hash TEXT NOT NULL, state_root TEXT NOT NULL, l1_txid TEXT NOT NULL);
 ";
 
 fn open_db(path: &str) -> Result<rusqlite::Connection, String> {
@@ -557,6 +598,17 @@ async fn anchor_tick(cfg: &Config, l1: &L1, evm: &EvmRpc, state: &mut State) -> 
     if utxos.is_empty() {
         return Err("saldo L1 kosong untuk anchor".into());
     }
+    // Fail-stop: sebelum anchor baru, pastikan anchor terakhir masih cocok dengan chain L2
+    // canonik. Hash berbeda = reorg L2; jangan mengirim anchor yang mengunci state salah.
+    if let Some(prev) = state.anchors.iter().filter(|a| a.number < safe).max_by_key(|a| a.number) {
+        let (pn, ph, pr) = evm.block_header(prev.number).await?;
+        if pn != prev.number || hex::encode(ph) != prev.hash || hex::encode(pr) != prev.state_root {
+            return Err(format!(
+                "anchor {} tidak cocok dengan chain L2 (reorg?); anchor baru dibatalkan",
+                prev.number
+            ));
+        }
+    }
     let a = crate::payload::Anchor { l2_chain_id: cfg.l2_chain_id, number, block_hash: hash, state_root: root };
     // Satu output bisa terkunci tx lama yang masih di mempool L1. Kalau itu terjadi,
     // coba output berikutnya (maks 3) sebelum menyerah — jangan biarkan DA mati
@@ -573,6 +625,14 @@ async fn anchor_tick(cfg: &Config, l1: &L1, evm: &EvmRpc, state: &mut State) -> 
         match l1.submit(&tx).await {
             Ok(txid) => {
                 state.last_anchor = number;
+                state.anchors.retain(|a| a.number != number);
+                state.anchors.push(AnchorRecord {
+                    number,
+                    hash: hex::encode(hash),
+                    state_root: hex::encode(root),
+                    l1_txid: txid.clone(),
+                });
+                state.anchors.sort_by_key(|a| a.number);
                 state.save(&cfg.state_path)?;
                 return Ok(Some((number, txid)));
             }
@@ -614,6 +674,7 @@ mod tests {
         st.processed.push("tx1".into());
         st.paid_exits.push(7);
         st.pending_exits.push(PendingExit { id: 8, txid: "deadbeef".into() });
+        st.anchors.push(AnchorRecord { number: 40, hash: "11".repeat(32), state_root: "22".repeat(32), l1_txid: "txa".into() });
         st.save(p).unwrap();
 
         let back = State::load(p).unwrap();
@@ -623,7 +684,20 @@ mod tests {
         assert_eq!(back.paid_exits, vec![7]);
         assert_eq!(back.pending_exits.len(), 1);
         assert_eq!(back.pending_exits[0].txid, "deadbeef");
+        assert_eq!(back.anchors, st.anchors);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn anchor_for_exit_pilih_anchor_pertama_yang_mencakup() {
+        let rec = |n: u64| AnchorRecord { number: n, hash: format!("{n:064x}"), state_root: String::new(), l1_txid: String::new() };
+        let a = vec![rec(10), rec(20), rec(30)];
+        assert_eq!(anchor_for_exit(&a, 0).unwrap().number, 10);
+        assert_eq!(anchor_for_exit(&a, 10).unwrap().number, 10);
+        assert_eq!(anchor_for_exit(&a, 11).unwrap().number, 20);
+        assert_eq!(anchor_for_exit(&a, 30).unwrap().number, 30);
+        assert!(anchor_for_exit(&a, 31).is_none(), "exit di atas anchor terakhir harus menunggu");
+        assert!(anchor_for_exit(&[], 1).is_none());
     }
 
     #[test]

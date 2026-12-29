@@ -133,3 +133,16 @@ relayer↔signer.
   aktif 0,061099000 CEN; cadangan L1 0,499898 CEN; coverage 8,18×; STATUS B-5 HIJAU.
 - Residual: cadangan L1 tetap saldo hot wallet relayer, bukan covenant on-chain; kontrak
   lama/V2/V3 beku tanpa rescue.
+
+
+### 5f. Fase C-lite — gerbang anchor untuk payout exit (29 Des, malam 7)
+
+- Relayer menyimpan riwayat anchor `(number, hash, state_root, l1_txid)` di tabel SQLite
+  `anchors`; sebelum anchor baru dicek dulu bahwa anchor sebelumnya masih cocok dengan chain L2
+  kanonik (fail-stop reorg).
+- `exits` menolak payout untuk blok exit yang belum tercakup anchor, dan memverifikasi ulang
+  hash + stateRoot anchor via RPC L2 sebelum membayar. Tidak ada bypass `--force` untuk gerbang
+  ini.
+- Live: anchor blok 372536 (`0a560d5d…`, stateRoot `88fd5e92…`, tx L1 `8af32237…`) tercatat
+  dan cocok dengan `cast block`; 28 unit test lulus. Residual: anchor L1 belum diverifikasi
+  ulang ke blok L1 terkonfirmasi di jalur gate; belum ZK/state proof.
