@@ -42,7 +42,7 @@ yang harus hijau sebelum CEN L2 dipakai orang lain. Tidak ada klaim tanpa perint
 | Gerbang | Status | Catatan |
 |---|---|---|
 | Fase A — verifikasi bukti L1 di kontrak | BELUM (keputusan owner: tidak dilanjut) | Verifikasi PoW di Solidity tidak praktis → jalur SP1 (`depositWithProof`) ditinggalkan; diganti V3 2-dari-2. Lihat `docs/audit-bridge-v3-non-zk-2026-12-29.md`. |
-| Fase C — payout L2→L1 hanya untuk exit di state root L2 yang di-anchor | SEBAGIAN (C-lite, 29 Des malam 7) | payout exit digerbangi anchor DA yang tercatat + cek canonical hash/stateRoot L2; fail-stop anchor saat reorg; belum verifikasi ZK |
+| Fase C — payout L2→L1 hanya untuk exit di state root L2 yang di-anchor | SEBAGIAN (C-lite, 29 Des malam 7) | payout exit digerbangi anchor DA yang tercatat, terkonfirmasi L1, dan cocok hash/stateRoot dengan L2 kanonik; fail-stop anchor saat reorg; belum verifikasi ZK |
 | Fase B — pemisahan peran kunci | SEBAGIAN (B-2 lintas host 29 Des) | V4 owner/relayer/signer = 3 alamat berbeda; signer kini berjalan di **host kedua (WSL)** lewat reverse SSH tunnel `127.0.0.1:18555` ke VPS, token header, hanya menandatangani depositDigest V4 (chain 13371, batas amount); kunci signer **tidak ada lagi di VPS** (credstore signer, unit, skrip, dan backup credstore berisi kunci sudah dihapus/shred). Residual: WSL = desktop pribadi (liveness saat laptop mati), bukan HSM. |
 | Bukti Groth16 SP1 | DIHENTIKAN | 29 Des: prove crash di WSL; jalur ZK ditinggalkan. |
 | Audit pihak ketiga | BELUM | eksternal (aktor: owner); fuzz/invariant internal bukan pengganti |
@@ -224,3 +224,28 @@ Bukti eksekusi (terverifikasi di VPS):
   sebelum exit dibayar). Anchor dianggap sah setelah `submit_transaction` diterima L1 (belum
   dicek ulang terhadap blok L1 terkonfirmasi); verifikasi ZK/state-proof dan audit pihak ketiga
   tetap gerbang mainnet.
+
+
+## Addendum 29 Des 2026 (malam 8) — anchor wajib terkonfirmasi di L1 sebelum payout exit
+
+- **Kode (`src/relayer.rs`, `src/main.rs`, `src/l1.rs`):**
+  - `AnchorRecord` + kolom SQLite `l1_checkpoint` (sink L1 saat anchor dikirim) dan
+    `l1_confirmed`; migrasi `ALTER TABLE` untuk DB prod lama diuji (`migrasi_anchors_lama_tambah_l1_confirmed`).
+  - `reconcile_anchors` menandai anchor confirmed bila tx anchor terlihat di UTXO kembalian
+    **atau** muncul di `accepted_transaction_ids` dari
+    `get_virtual_chain_from_block(checkpoint, true)` — menutup kasus change UTXO sudah terpakai
+    sebelum diamati.
+  - `anchor_for_exit` hanya memilih anchor `l1_confirmed`; anchor covering yang belum
+    confirmed dilewati ke anchor confirmed berikutnya; jika belum ada, payout exit menunggu.
+    `--force` tetap tidak melewati gerbang.
+  - Test: `cargo test --lib` **29 passed**.
+- **Deploy & bukti live (29 Des 16:45–17:14 UTC):** binary release `sha256 3251cf1a…` aktif;
+  migrasi DB menambah kolom `l1_checkpoint`. Anchor **374350** (hash `42ccfca70375…`, stateRoot
+  `88fd5e9274f8…`, tx L1 `6cbbf42571e545fa…`, checkpoint `9c722397…`) tercatat dan
+  `l1_confirmed=1` setelah L1 menerima blok berikutnya; cocok dengan `cast block 374350`.
+  Anchor 372536, 373142, 373745 juga `l1_confirmed=1`.
+- **Catatan liveness L1 (bukan bug EVM):** slot L1 sempat kosong 17:00:08–17:13:21 UTC
+  (~13 menit; `networkDifficulty` 248663, `networkHashrate` ~18kH/s) sehingga konfirmasi anchor
+  374350 tertunda; blok L1 kembali masuk 17:13:21 UTC dan relayer menandai anchor confirmed di
+  tick berikutnya. Gerbang exit fail-closed: selama belum ada anchor confirmed yang mencakup blok
+  exit, payout ditunda. Difficulty/liveness L1 tetap gerbang mainnet di luar EVM.

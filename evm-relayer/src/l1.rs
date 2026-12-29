@@ -256,6 +256,18 @@ impl L1 {
         Ok((safe[safe.len() - 1], found))
     }
 
+    /// Transaction ID yang diterima di rantai virtual L1 sejak `from` (termasuk tx yang
+    /// change-nya sudah terpakai). Dipakai untuk konfirmasi anchor setelah submit.
+    pub async fn accepted_txids_since(&self, from: Hash) -> L1Result<Vec<Hash>> {
+        let v = self
+            .call(|c| async move { c.get_virtual_chain_from_block(from, true, None).await })
+            .await?;
+        Ok(v.accepted_transaction_ids
+            .into_iter()
+            .flat_map(|a| a.accepted_transaction_ids.into_iter())
+            .collect())
+    }
+
     pub async fn utxos(&self, addr: &Address) -> L1Result<Vec<(TransactionOutpoint, UtxoEntry)>> {
         let entries = self
             .call(|c| {

@@ -144,5 +144,10 @@ relayer↔signer.
   hash + stateRoot anchor via RPC L2 sebelum membayar. Tidak ada bypass `--force` untuk gerbang
   ini.
 - Live: anchor blok 372536 (`0a560d5d…`, stateRoot `88fd5e92…`, tx L1 `8af32237…`) tercatat
-  dan cocok dengan `cast block`; 28 unit test lulus. Residual: anchor L1 belum diverifikasi
-  ulang ke blok L1 terkonfirmasi di jalur gate; belum ZK/state proof.
+  dan cocok dengan `cast block`; 28 unit test lulus.
+- Lanjutan (malam 8): anchor sekarang wajib `l1_confirmed` (accepted txid sejak checkpoint atau
+  UTXO kembalian) sebelum dipakai payout; anchor lama yang belum confirmed dilewati ke anchor
+  confirmed berikutnya. Live: anchor 374350 (`42ccfca7…`, tx L1 `6cbbf425…`, checkpoint
+  `9c722397…`) confirmed setelah blok L1 berikutnya; 29 unit test lulus. Residual: belum
+  ZK/state proof; L1 sempat jeda blok ~13 menit (17:00–17:13 UTC) yang menunda konfirmasi anchor
+  (gerbang fail-closed menahan payout).

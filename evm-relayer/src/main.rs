@@ -326,7 +326,11 @@ fn main() {
                         continue;
                     };
                     let Some(anchor) = relayer::anchor_for_exit(&st.anchors, exit_block) else {
-                        println!("exit {id}: menunggu anchor L2 (blok {exit_block} > anchor tercatat {})", st.last_anchor);
+                        if let Some(cover) = st.anchors.iter().filter(|a| a.number >= exit_block).min_by_key(|a| a.number) {
+                            println!("exit {id}: menunggu konfirmasi L1 anchor {} (txid {})", cover.number, cover.l1_txid);
+                        } else {
+                            println!("exit {id}: menunggu anchor L2 (blok {exit_block} > anchor tercatat {})", st.last_anchor);
+                        }
                         continue;
                     };
                     match evm.block_header(anchor.number).await {

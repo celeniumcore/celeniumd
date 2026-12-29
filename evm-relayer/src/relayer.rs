@@ -54,6 +54,12 @@ pub struct AnchorRecord {
     pub hash: String,
     pub state_root: String,
     pub l1_txid: String,
+    /// true setelah tx anchor terlihat di rantai L1 (accepted txid atau UTXO kembalian)
+    #[serde(default)]
+    pub l1_confirmed: bool,
+    /// sink L1 saat anchor dikirim; dipakai memeriksa accepted txid di virtual chain
+    #[serde(default)]
+    pub l1_checkpoint: String,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -80,7 +86,7 @@ pub struct State {
 /// Anchor paling dekat yang mencakup `exit_block` (number >= exit_block).
 /// None = exit belum ter-anchor -> payout harus ditunda.
 pub fn anchor_for_exit(anchors: &[AnchorRecord], exit_block: u64) -> Option<&AnchorRecord> {
-    anchors.iter().filter(|a| a.number >= exit_block).min_by_key(|a| a.number)
+    anchors.iter().filter(|a| a.number >= exit_block && a.l1_confirmed).min_by_key(|a| a.number)
 }
 
 impl State {
@@ -124,7 +130,7 @@ impl State {
         let rows =
             q.query_map([], |r| Ok(PendingExit { id: r.get::<_, i64>(0)? as u64, txid: r.get(1)? })).map_err(|e| e.to_string())?;
         st.pending_exits = rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
-        let mut q = c.prepare("SELECT number, hash, state_root, l1_txid FROM anchors ORDER BY number").map_err(|e| e.to_string())?;
+        let mut q = c.prepare("SELECT number, hash, state_root, l1_txid, l1_confirmed, l1_checkpoint FROM anchors ORDER BY number").map_err(|e| e.to_string())?;
         let rows = q
             .query_map([], |r| {
                 Ok(AnchorRecord {
@@ -132,6 +138,8 @@ impl State {
                     hash: r.get(1)?,
                     state_root: r.get(2)?,
                     l1_txid: r.get(3)?,
+                    l1_confirmed: r.get::<_, i64>(4)? != 0,
+                    l1_checkpoint: r.get(5)?,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -158,8 +166,8 @@ impl State {
         }
         for a in &self.anchors {
             tx.execute(
-                "INSERT OR REPLACE INTO anchors(number, hash, state_root, l1_txid) VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![a.number as i64, a.hash, a.state_root, a.l1_txid],
+                "INSERT OR REPLACE INTO anchors(number, hash, state_root, l1_txid, l1_confirmed, l1_checkpoint) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![a.number as i64, a.hash, a.state_root, a.l1_txid, a.l1_confirmed as i64, a.l1_checkpoint],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -177,9 +185,8 @@ CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS processed(txid TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS paid_exits(id INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS pending_exits(id INTEGER PRIMARY KEY, txid TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS anchors(number INTEGER PRIMARY KEY, hash TEXT NOT NULL, state_root TEXT NOT NULL, l1_txid TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS anchors(number INTEGER PRIMARY KEY, hash TEXT NOT NULL, state_root TEXT NOT NULL, l1_txid TEXT NOT NULL, l1_confirmed INTEGER NOT NULL DEFAULT 0, l1_checkpoint TEXT NOT NULL DEFAULT '');
 ";
-
 fn open_db(path: &str) -> Result<rusqlite::Connection, String> {
     let c = rusqlite::Connection::open(path).map_err(|e| format!("buka {path}: {e}"))?;
     // WAL + synchronous FULL: commit baru dianggap sah setelah fsync. VPS mati mendadak
@@ -187,6 +194,41 @@ fn open_db(path: &str) -> Result<rusqlite::Connection, String> {
     c.pragma_update(None, "journal_mode", "WAL").map_err(|e| e.to_string())?;
     c.pragma_update(None, "synchronous", "FULL").map_err(|e| e.to_string())?;
     c.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+    // Migrasi DB lama: tabel `anchors` sudah ada tanpa kolom l1_confirmed.
+    let has_confirmed: bool = c
+        .prepare("PRAGMA table_info(anchors)")
+        .and_then(|mut q| {
+            let rows = q.query_map([], |r| r.get::<_, String>(1))?;
+            let mut found = false;
+            for name in rows.flatten() {
+                if name == "l1_confirmed" {
+                    found = true;
+                }
+            }
+            Ok(found)
+        })
+        .unwrap_or(false);
+    if !has_confirmed {
+        c.execute("ALTER TABLE anchors ADD COLUMN l1_confirmed INTEGER NOT NULL DEFAULT 0", [])
+            .map_err(|e| e.to_string())?;
+    }
+    let has_checkpoint: bool = c
+        .prepare("PRAGMA table_info(anchors)")
+        .and_then(|mut q| {
+            let rows = q.query_map([], |r| r.get::<_, String>(1))?;
+            let mut found = false;
+            for name in rows.flatten() {
+                if name == "l1_checkpoint" {
+                    found = true;
+                }
+            }
+            Ok(found)
+        })
+        .unwrap_or(false);
+    if !has_checkpoint {
+        c.execute("ALTER TABLE anchors ADD COLUMN l1_checkpoint TEXT NOT NULL DEFAULT ''", [])
+            .map_err(|e| e.to_string())?;
+    }
     Ok(c)
 }
 
@@ -512,6 +554,14 @@ pub async fn run(cfg: Config) -> Result<(), String> {
                 tick_backoff_secs = (tick_backoff_secs * 2).min(60);
             }
         }
+        // Anchor yang tx L1-nya sudah masuk UTXO set L1 ditandai confirmed (gerbang payout exit).
+        if state.anchors.iter().any(|a| !a.l1_confirmed) {
+            let n = reconcile_anchors(&cfg, &l1, &mut state).await;
+            if n > 0 {
+                println!("{n} anchor terkonfirmasi di L1");
+                state.save(&cfg.state_path)?;
+            }
+        }
         // Payout exit yang sudah masuk UTXO set L1 dipromosikan pending -> paid.
         if !state.pending_exits.is_empty() {
             let promoted = reconcile_pending_exits(&cfg, &l1, &mut state).await;
@@ -540,6 +590,50 @@ pub async fn run(cfg: Config) -> Result<(), String> {
         drop(state_lock);
         tokio::time::sleep(std::time::Duration::from_millis(cfg.poll_ms)).await;
     }
+}
+
+/// Tandai anchor `l1_confirmed` begitu output kembalian tx anchor muncul di UTXO set L1.
+/// Sama seperti pending exit: `submit_transaction` Ok belum berarti masuk rantai.
+pub async fn reconcile_anchors(cfg: &Config, l1: &L1, state: &mut State) -> usize {
+    if state.anchors.iter().all(|a| a.l1_confirmed) {
+        return 0;
+    }
+    let sk = match secp256k1::SecretKey::from_slice(&cfg.evm_key) {
+        Ok(k) => k,
+        Err(_) => return 0,
+    };
+    let network = crate::l1::network_from_env();
+    let our = crate::l1::address_from_key(&sk, network);
+    let utxos = match l1.utxos(&our).await {
+        Ok(u) => u,
+        Err(_) => return 0,
+    };
+    let mut done = 0usize;
+    let mut accepted_cache: std::collections::HashMap<String, Vec<celenium_hashes::Hash>> = std::collections::HashMap::new();
+    for a in state.anchors.iter_mut().filter(|a| !a.l1_confirmed) {
+        let want = hash_from_str(&a.l1_txid).or_else(|_| hash_from_str(a.l1_txid.trim_start_matches("0x")));
+        let Ok(h) = want else { continue };
+        if utxos.iter().any(|(op, _)| op.transaction_id == h) {
+            a.l1_confirmed = true;
+            done += 1;
+            continue;
+        }
+        if !a.l1_checkpoint.is_empty() {
+            let ids = accepted_cache.entry(a.l1_checkpoint.clone()).or_insert_with(Vec::new);
+            if ids.is_empty() {
+                if let Ok(cp) = hash_from_str(&a.l1_checkpoint) {
+                    if let Ok(v) = l1.accepted_txids_since(cp).await {
+                        *ids = v;
+                    }
+                }
+            }
+            if ids.contains(&h) {
+                a.l1_confirmed = true;
+                done += 1;
+            }
+        }
+    }
+    done
 }
 
 /// Promosikan payout exit yang sudah terkonfirmasi di L1: tx payout muncul sebagai
@@ -609,6 +703,7 @@ async fn anchor_tick(cfg: &Config, l1: &L1, evm: &EvmRpc, state: &mut State) -> 
             ));
         }
     }
+    let anchor_checkpoint = state.last_sink.clone();
     let a = crate::payload::Anchor { l2_chain_id: cfg.l2_chain_id, number, block_hash: hash, state_root: root };
     // Satu output bisa terkunci tx lama yang masih di mempool L1. Kalau itu terjadi,
     // coba output berikutnya (maks 3) sebelum menyerah — jangan biarkan DA mati
@@ -631,6 +726,8 @@ async fn anchor_tick(cfg: &Config, l1: &L1, evm: &EvmRpc, state: &mut State) -> 
                     hash: hex::encode(hash),
                     state_root: hex::encode(root),
                     l1_txid: txid.clone(),
+                    l1_confirmed: false,
+                    l1_checkpoint: anchor_checkpoint,
                 });
                 state.anchors.sort_by_key(|a| a.number);
                 state.save(&cfg.state_path)?;
@@ -674,7 +771,7 @@ mod tests {
         st.processed.push("tx1".into());
         st.paid_exits.push(7);
         st.pending_exits.push(PendingExit { id: 8, txid: "deadbeef".into() });
-        st.anchors.push(AnchorRecord { number: 40, hash: "11".repeat(32), state_root: "22".repeat(32), l1_txid: "txa".into() });
+        st.anchors.push(AnchorRecord { number: 40, hash: "11".repeat(32), state_root: "22".repeat(32), l1_txid: "txa".into(), l1_confirmed: true, l1_checkpoint: String::new() });
         st.save(p).unwrap();
 
         let back = State::load(p).unwrap();
@@ -690,7 +787,7 @@ mod tests {
 
     #[test]
     fn anchor_for_exit_pilih_anchor_pertama_yang_mencakup() {
-        let rec = |n: u64| AnchorRecord { number: n, hash: format!("{n:064x}"), state_root: String::new(), l1_txid: String::new() };
+        let rec = |n: u64| AnchorRecord { number: n, hash: format!("{n:064x}"), state_root: String::new(), l1_txid: String::new(), l1_confirmed: true, l1_checkpoint: String::new() };
         let a = vec![rec(10), rec(20), rec(30)];
         assert_eq!(anchor_for_exit(&a, 0).unwrap().number, 10);
         assert_eq!(anchor_for_exit(&a, 10).unwrap().number, 10);
@@ -698,6 +795,30 @@ mod tests {
         assert_eq!(anchor_for_exit(&a, 30).unwrap().number, 30);
         assert!(anchor_for_exit(&a, 31).is_none(), "exit di atas anchor terakhir harus menunggu");
         assert!(anchor_for_exit(&[], 1).is_none());
+        let mut b = vec![rec(10), rec(20)];
+        b[0].l1_confirmed = false;
+        assert_eq!(anchor_for_exit(&b, 5).unwrap().number, 20, "anchor belum confirmed dilewati ke berikutnya");
+    }
+
+    #[test]
+    fn migrasi_anchors_lama_tambah_l1_confirmed() {
+        let dir = std::env::temp_dir().join(format!("relayer-state-migrasi-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("lama.db");
+        {
+            let c = rusqlite::Connection::open(&path).unwrap();
+            c.execute_batch(
+                "CREATE TABLE anchors(number INTEGER PRIMARY KEY, hash TEXT NOT NULL, state_root TEXT NOT NULL, l1_txid TEXT NOT NULL);
+                 INSERT INTO anchors VALUES (5, 'aa', 'bb', 'cc');",
+            )
+            .unwrap();
+        }
+        let st = State::load(path.to_str().unwrap()).unwrap();
+        assert_eq!(st.anchors.len(), 1);
+        assert_eq!(st.anchors[0].number, 5);
+        assert!(!st.anchors[0].l1_confirmed);
+        assert!(st.anchors[0].l1_checkpoint.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
