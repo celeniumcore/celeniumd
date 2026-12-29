@@ -2,8 +2,9 @@
 """Audit B-5: suplai L2 vs cadangan L1. Hanya stdlib.
 
 Suplai L2 dikelompokkan:
-  terbakar          : 0x000...0000 dan 0x000...dEaD
-  terkunci          : 0x9fE4... (alamat predeploy bridge genesis; alamat CREATE deterministik, bukan EOA, tidak ada private key; di chain 13371 tanpa kode)
+  terbakar          : 0x000...0000 dan 0x000...dEaD (termasuk 1,0 CEN premine 0x9fE4 yang
+                      diambil lewat CREATE nonce replay dari deployer Hardhat publik 0xf39F)
+  sisa_premine      : 0x9fE4... (sekarang 0; disimpan untuk verifikasi)
   beku di kontrak   : 0x0494..., 0xdD1B..., V2 0x22aa..., V3 0xbAd1... (paused)
   aktif             : owner L2, relayer L2, pool V4 0xaD69...
 Cadangan L1 = saldo BRIDGE_L1_ADDRESS dalam pradha (lihat
@@ -23,7 +24,7 @@ GROUPS = {
         "0x0000000000000000000000000000000000000000",
         "0x000000000000000000000000000000000000dEaD",
     ],
-    "terkunci_tanpa_kunci": ["0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0"],
+    "sisa_premine": ["0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0"],
     "beku_kontrak": [
         "0x04942775e837DF165A888DCEFC59F4876596615b",
         "0xdD1B503DAeD88Ac618d629f3E359cbaF40A33a8B",
@@ -73,7 +74,7 @@ def main():
     print("== ringkasan ==")
     print(f"suplai L2 terukur : {live / 1e18:.9f} CEN (genesis 1,6 CEN; selisih baseFee terbakar)")
     print(f"aktif (bisa jalan) : {active / 1e18:.9f} CEN")
-    print(f"terkunci + beku    : {(totals['terkunci_tanpa_kunci'] + totals['beku_kontrak']) / 1e18:.9f} CEN")
+    print(f"terkunci + beku    : {(totals['sisa_premine'] + totals['beku_kontrak']) / 1e18:.9f} CEN")
     print(f"terbakar           : {totals['terbakar'] / 1e18:.9f} CEN")
     print(f"cadangan L1        : {reserve:.6f} CEN ({L1_RESERVE_PRADHA} pradha)")
     if reserve <= 0:

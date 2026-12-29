@@ -178,3 +178,24 @@ Bukti eksekusi (terverifikasi di VPS):
   recycle bin kosong) tidak menemukan kunci karena kunci tidak pernah ada.
 - **Caveat jujur:** cadangan L1 adalah saldo wallet relayer; kontrak lama/V2/V3 tidak punya fungsi
   rescue/withdraw sehingga beku.
+
+
+## Addendum 29 Des 2026 (malam 6) — premine 1,0 CEN di 0x9fE4 dipulihkan lewat CREATE nonce replay
+
+- **Temuan kunci:** `0x9fE4…a6e0` adalah alamat CREATE dari deployer Hardhat `0xf39F…2266`
+  (akun #0 mnemonic test publik) pada nonce 2. Karena private key deployer itu publik, alamat
+  tersebut bisa "dibuka" dengan memutar ulang nonce 0→2 dari `0xf39F…2266`.
+- **Eksekusi (semua status 1):**
+  1. Fund deployer 0,000001 CEN dari owner L2 — tx `0x5254aaf4a4889738c896894b4de691d8851e7eaa4a7d3b68a1be66b2281c8993`.
+  2. Deploy `0x00` nonce 0 → `0x5FbDB2315678afecb367f032d93F642f64180aa3` — tx `0xafb526653019eea1e3bc1ff034582981b0f5c2ff0b9ae57f7efe4f715855f14e`.
+  3. Deploy `0x00` nonce 1 → `0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512` — tx `0x3e17265554d4b2aa3abca4468b881221f7eafd9054e7a6fd6f8f18a2175ebb4a`.
+  4. Deploy initcode `0x73<0xdEaD>ff` (constructor SELFDESTRUCT) nonce 2 → alamat `0x9fE4…a6e0`,
+     membawa saldo 1,0 CEN yang sudah ada dan mengirimkannya ke `0xdEaD` — tx
+     `0x86b95aa1292715196ab746395ccec2f64e1dc8841525a82453f12e83aae3621b`.
+  5. Sweep sisa gas deployer ke `0xdEaD` — tx `0xa22684d879c09b4e4e1cc82cf7332cfc3a3d5d47b6ab0bf684dda3989d31fa4b`.
+- **Hasil:** `0x9fE4` saldo 0, code kosong; `0xf39F` saldo 0; `0xdEaD` = 1,009303149177351234 CEN.
+  `supply-audit.py`: terbakar **1,017528880 CEN** (0x0 0,008225731 + 0xdEaD 1,009303149);
+  beku kontrak **0,521372120 CEN**; aktif **0,061099000 CEN** (owner 0,000999 + relayer 0,0001 +
+  pool V4 0,06); cadangan L1 0,499898 CEN → coverage **8,18×**, B-5 HIJAU tanpa caveat
+  "alamat tanpa kunci" (premine sudah dibakar). Address 0x5FbD/0xe7f1 dibuat tanpa code/saldo
+  (sisa replay, kosong).

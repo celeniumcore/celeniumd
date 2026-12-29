@@ -120,3 +120,16 @@ relayer↔signer.
   bukan EOA; di chain 13371 tidak ber-kode dan tanpa storage, jadi tidak ada private key yang bisa
   dicari. Cadangan L1 berupa saldo hot wallet relayer, belum covenant on-chain; kontrak lama/V2/V3
   beku tanpa fungsi rescue.
+
+
+### 5e. B-5 tuntas: premine 1,0 CEN di 0x9fE4 dibakar — 29 Des (malam 6)
+
+- `0x9fE4…a6e0` adalah alamat CREATE deployer Hardhat publik `0xf39F…2266` nonce 2. Dengan
+  memutar nonce 0→2 dan deploy initcode SELFDESTRUCT di nonce 2, saldo 1,0 CEN di alamat itu
+  terkirim ke `0xdEaD` (tx `0x86b95aa1…aae3621b`). Deployer di-fund 0,000001 CEN dari owner
+  (tx `0x5254aaf4…2281c8993`), sisa gas di-sweep ke `0xdEaD` (tx `0xa22684d8…9d31fa4b`);
+  alamat deployer & 0x9fE4 kini 0.
+- `supply-audit.py` terbaru: terbakar 1,017528880 CEN; beku kontrak 0,521372120 CEN;
+  aktif 0,061099000 CEN; cadangan L1 0,499898 CEN; coverage 8,18×; STATUS B-5 HIJAU.
+- Residual: cadangan L1 tetap saldo hot wallet relayer, bukan covenant on-chain; kontrak
+  lama/V2/V3 beku tanpa rescue.
