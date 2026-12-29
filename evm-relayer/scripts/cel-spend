@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# cel-spend — satu-satunya jalur CLI yang boleh membelanjakan UTXO L1 relayer.
+#
+# Kenapa ada: loop anchor di service dan payout CLI sama-sama memakai satu set UTXO.
+# Saat keduanya jalan bersamaan, tx yang kalah akan ditolak "already spent in the mempool"
+# dan UTXO-nya terkunci sampai mempool dibersihkan (terbukti berulang 13 Des 2026).
+# Wrapper ini menjeda service, memegang flock, menjalankan perintah, lalu menghidupkan lagi.
+#
+# Pakai: cel-spend <subcommand> [arg...]      contoh: cel-spend exits 31000 --submit --force
+set -euo pipefail
+
+UNIT=celenium-l2-relayer-prod
+BIN=/opt/celenium-l2/celenium-evm-relayer
+CRED=/etc/credstore.encrypted/relayer-prod.env.cred
+LOCK=/var/lib/celenium/l1-spend.lock
+
+[ "$(id -u)" -eq 0 ] || { echo "jalankan sebagai root (sudo)" >&2; exit 1; }
+
+WAS_ACTIVE=no
+if systemctl is-active --quiet "$UNIT"; then
+  WAS_ACTIVE=yes
+  systemctl stop "$UNIT"
+fi
+trap '[ "$WAS_ACTIVE" = yes ] && systemctl start "$UNIT" >/dev/null' EXIT
+
+set -a
+# shellcheck disable=SC1090
+. <(systemd-creds decrypt --name=relayer-prod.env "$CRED" -)
+set +a
+
+exec 9>"$LOCK"
+flock -w 120 9 || { echo "lock L1 sibuk >120 dtk" >&2; exit 1; }
+
+"$BIN" "$@" || rc=$?
+exit ${rc:-0}
