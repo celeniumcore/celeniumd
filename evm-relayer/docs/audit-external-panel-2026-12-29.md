@@ -103,3 +103,18 @@ memuat kunci signer. Uji lewat tunnel: `/health` OK, `/sign` menghasilkan digest
 (`0x0ed2adc3…` / `0xa07223d4…`), token salah 401, `cast wallet verify --no-hash` = signer
 `0x2Aaa…C0d1`. Residual: WSL = desktop pribadi (liveness), belum HSM; token signer dipakai bersama
 relayer↔signer.
+
+
+### 5c. B-5 ditutup dengan bakar/kunci premine — 29 Des (malam 4)
+
+- **Koreksi pengukuran L1:** cadangan L1 = saldo `BRIDGE_L1_ADDRESS` (UTXO) =
+  **49.989.800 pradha (0,499898 CEN)**, diukur via `celenium-evm-relayer balance mainnet`;
+  angka "0" sebelumnya berasal dari default skrip yang tidak diisi, bukan hasil pengukuran.
+- **Burn:** owner `0xE4FA…` tx `0x39939d6b…a36f89` (7.998.359.200.756.056 wei) dan relayer `0x84a7…`
+  tx `0xcdfba481…67adb8` (303.789.977.909.449 wei) ke `0x000…dEaD`; sisa float gas owner 0,001 CEN,
+  relayer 0,0001 CEN.
+- **Hasil `scripts/supply-audit.py`:** aktif 0,0611 CEN vs cadangan 0,499898 CEN → coverage
+  **8,18×**, status **HIJAU**; terkunci/beku 1,52137212 CEN; terbakar 0,01752788 CEN.
+- **Residual disclosure:** kunci `0x9fE4…a6e0` (1,0 CEN) hilang, bukan dibuktikan mati;
+  cadangan L1 berupa saldo hot wallet relayer, belum covenant on-chain; kontrak lama/V2/V3 beku
+  tanpa fungsi rescue.

@@ -150,3 +150,25 @@ Bukti eksekusi (terverifikasi di VPS):
   `relayer-prod.env.cred` (tanpa `SIGNER_EVM_KEY`).
 - **Residual B-2:** WSL adalah laptop/desktop operator — bila mati, deposit baru berhenti
   (exit tetap jalan); belum HSM/host khusus selalu-online.
+
+
+## Addendum 29 Des 2026 (malam 4) — B-5: cadangan L1 diukur ulang, premine dibakar/dikunci
+
+- **Koreksi angka:** addendum malam 3 menyebut cadangan L1 0 karena skrip memakai default 0.
+  Terukur di VPS (`celenium-evm-relayer balance mainnet` untuk `BRIDGE_L1_ADDRESS`): **2 UTXO,
+  49.989.800 pradha = 0,499898 CEN**. Cadangan = saldo wallet L1 relayer jembatan (bukan covenant
+  on-chain); catatan ini harus dibaca apa adanya.
+- **Tindakan (pilihan user: bakar/kunci premine sampai cocok):**
+  - Burn owner L2 7.998.359.200.756.056 wei → tx `0x39939d6b4a40796e45df794d85b0175b1542805c676a4353569cf03437a36f89`,
+    saldo owner kini 0,001 CEN (float gas).
+  - Burn relayer L2 303.789.977.909.449 wei → tx `0xcdfba481fa573196a82d4322b6635295c2317840f6c82226427e2a3cce67adb8`,
+    saldo relayer kini 0,0001 CEN (float gas).
+  - Tujuan 0x000…dEaD (saldo kini 0,009302149 CEN). Gas 21.000 × 7 wei per tx.
+- **Audit baru (`scripts/supply-audit.py`, L1_LOCKED_PRADHA=49989800):**
+  suplai L2 terukur 1,5999999999 CEN; aktif **0,0611 CEN** (owner 0,001 + relayer 0,0001 +
+  pool V4 0,06); terkunci/beku **1,52137212 CEN** (premine hilang 1,0 di `0x9fE4…a6e0`,
+  kontrak lama 0x0494/0xdD1B 0,41137212, V2 0,05, V3 0,06); terbakar 0,01752788 CEN
+  (0x0 + 0xdEaD). **Coverage aktif 8,18× → STATUS B-5 HIJAU**.
+- **Caveat jujur:** 1,0 CEN `0x9fE4…a6e0` tidak bisa dibuktikan mati secara kriptografis (hanya
+  kunci tidak diketahui operator); cadangan L1 adalah saldo wallet relayer; kontrak lama/V2/V3
+  tidak punya fungsi rescue/withdraw sehingga beku.
