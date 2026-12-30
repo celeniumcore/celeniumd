@@ -87,6 +87,8 @@ fn config_from_env() -> Result<Config, String> {
         tip: std::env::var("EVM_TIP").ok().and_then(|s| s.parse().ok()).unwrap_or(1_000_000_000),
         anchor_every: std::env::var("ANCHOR_EVERY").ok().and_then(|s| s.parse().ok()).unwrap_or(0),
         anchor_confirmations: std::env::var("ANCHOR_CONFIRMATIONS").ok().and_then(|s| s.parse().ok()).unwrap_or(12),
+        deposit_window_limit_wei: std::env::var("DEPOSIT_WINDOW_LIMIT_WEI").ok().and_then(|s| s.parse().ok()).unwrap_or(0),
+        deposit_window_secs: std::env::var("DEPOSIT_WINDOW_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(86_400),
     })
 }
 

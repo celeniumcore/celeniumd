@@ -355,3 +355,26 @@ Bukti eksekusi (terverifikasi di VPS):
 - **Batas jujur tetap:** perbaikan ini menutup temuan kode relayer, bukan trust root
   RPC/proof; guest Groth16 masih fixture, audit pihak ketiga dan desentralisasi
   sequencer/signer belum ada. **Verdict tetap BELUM layak mainnet.**
+
+## Addendum 30 Des 2026 — rate-limit relayer live di produksi
+
+- **Relayer produksi:** `/opt/celenium-l2/celenium-evm-relayer` SHA-256
+  `85453e434763fb739a389241f54af21bf13500cd609ff1d4721a9871d99330d8`; service
+  `celenium-l2-relayer-prod` active (start 04:39:13 UTC); L2 chain 13371;
+  `BRIDGE_ADDRESS` tetap V4 `0xaD69E2ff5cf8516DB670452e8Ed0260d876D466d`.
+- **Rate-limit 24 jam aktif:** `DEPOSIT_WINDOW_LIMIT_WEI=500000000000000000`
+  (0,5 CEN / 24 jam), `DEPOSIT_WINDOW_SECS=86400` di credstore terenkripsi dan
+  terverifikasi di `/proc/<pid>/environ`. Migrasi DB menambah `amount_wei`,
+  `relayed_at` pada `processed_deposits`. Deposit di atas jendela ditunda fail-closed
+  (kursor tidak maju, dicoba ulang). Ini pertahanan berlapis relayer, bukan on-chain.
+- **V5 hardening:** `immutable` untuk `maxPerDeposit`, `totalCap`, `poolSeed`,
+  `windowLimit`; event `RelayerSet`/`SignerSet` indexed; invariant V5 25.600 panggilan
+  0 revert; full Forge 41 lulus (V4 36 + V5 5 suite termasuk invariant); Rust relayer
+  37 lulus; Slither V4/V5 tanpa High/Critical (3 temuan disengaja di V5). Catatan:
+  `docs/self-audit-2026-12-30.md` — self-audit, bukan audit pihak ketiga.
+- **V5 on-chain tetap belum deploy:** pool V4 0,06 CEN tidak dapat di-rescue dan saldo
+  owner tidak cukup untuk seed V5; gate ini tetap terbuka.
+- **Gate lain tetap terbuka:** SP1 guest fixture (header/kHeavyHash/inclusion L1 belum),
+  audit independen, HSM/KMS, sequencer tunggal/finality, liveness L1. **Verdict tetap
+  belum layak mainnet penuh.**
+

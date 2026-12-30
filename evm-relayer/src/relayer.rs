@@ -38,6 +38,10 @@ pub struct Config {
     pub anchor_every: u64,
     /// Berapa blok L2 di belakang tip yang dianggap final untuk di-anchor.
     pub anchor_confirmations: u64,
+    /// Batas total nilai deposit (wei) dalam satu jendela waktu; 0 = nonaktif.
+    pub deposit_window_limit_wei: u128,
+    /// Panjang jendela rate-limit deposit dalam detik (default 86400).
+    pub deposit_window_secs: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -76,6 +80,12 @@ pub struct ProcessedDeposit {
     /// true = operator sudah merekonsiliasi dampak orphan (bukan undo kredit; hanya buka gerbang).
     #[serde(default)]
     pub resolved: bool,
+    /// Nilai deposit dalam wei L2; dipakai rate-limit jendela 24 jam relayer.
+    #[serde(default)]
+    pub amount_wei: u64,
+    /// Waktu (detik UTC) deposit berhasil diteruskan ke L2; 0 = data lama/tidak diketahui.
+    #[serde(default)]
+    pub relayed_at: u64,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -121,10 +131,27 @@ impl State {
 
     /// Catat deposit sukses beserta blok asal L1. Idempoten per txid.
     pub fn record_deposit(&mut self, txid: &str, block_hash: &str, daa_score: u64) {
+        self.record_deposit_at(txid, block_hash, daa_score, 0, 0);
+    }
+
+    /// Catat deposit sukses beserta nilai dan waktu relay untuk rate-limit.
+    /// Data lama tanpa nilai/waktu tetap dimuat dengan default 0 (tidak dihitung).
+    pub fn record_deposit_at(
+        &mut self,
+        txid: &str,
+        block_hash: &str,
+        daa_score: u64,
+        amount_wei: u64,
+        relayed_at: u64,
+    ) {
         if let Some(d) = self.deposits.iter_mut().find(|d| d.txid == txid) {
             if d.block_hash.is_empty() {
                 d.block_hash = block_hash.to_string();
                 d.daa_score = daa_score;
+            }
+            if d.amount_wei == 0 && amount_wei > 0 {
+                d.amount_wei = amount_wei;
+                d.relayed_at = relayed_at;
             }
             return;
         }
@@ -134,7 +161,27 @@ impl State {
             daa_score,
             orphaned: false,
             resolved: false,
+            amount_wei,
+            relayed_at,
         });
+    }
+
+    /// Total nilai deposit yang diteruskan dalam `window_secs` terakhir (cutoff inklusif).
+    pub fn window_outflow_at(&self, now: u64, window_secs: u64) -> u128 {
+        if window_secs == 0 {
+            return 0;
+        }
+        let cutoff = now.saturating_sub(window_secs);
+        self.deposits
+            .iter()
+            .filter(|d| d.relayed_at > cutoff && d.amount_wei > 0)
+            .map(|d| d.amount_wei as u128)
+            .sum()
+    }
+
+    /// Apakah deposit baru melampaui jendela rate-limit. `limit_wei == 0` = nonaktif.
+    pub fn window_allows(&self, now: u64, window_secs: u64, limit_wei: u128, amount_wei: u128) -> bool {
+        limit_wei == 0 || self.window_outflow_at(now, window_secs).saturating_add(amount_wei) <= limit_wei
     }
 
     /// Tandai deposit orphan; kembalikan jumlah yang baru ditandai.
@@ -197,7 +244,7 @@ impl State {
         }
         st.processed = collect_strings(&c, "SELECT txid FROM processed")?;
         let mut q = c
-            .prepare("SELECT txid, block_hash, daa_score, orphaned, resolved FROM processed_deposits")
+            .prepare("SELECT txid, block_hash, daa_score, orphaned, resolved, amount_wei, relayed_at FROM processed_deposits")
             .map_err(|e| e.to_string())?;
         let rows = q
             .query_map([], |r| {
@@ -207,6 +254,8 @@ impl State {
                     daa_score: r.get::<_, i64>(2)? as u64,
                     orphaned: r.get::<_, i64>(3)? != 0,
                     resolved: r.get::<_, i64>(4)? != 0,
+                    amount_wei: r.get::<_, i64>(5)? as u64,
+                    relayed_at: r.get::<_, i64>(6)? as u64,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -259,8 +308,8 @@ impl State {
         }
         for d in &self.deposits {
             tx.execute(
-                "INSERT OR REPLACE INTO processed_deposits(txid, block_hash, daa_score, orphaned, resolved) VALUES (?1, ?2, ?3, ?4, ?5)",
-                rusqlite::params![d.txid, d.block_hash, d.daa_score as i64, d.orphaned as i64, d.resolved as i64],
+                "INSERT OR REPLACE INTO processed_deposits(txid, block_hash, daa_score, orphaned, resolved, amount_wei, relayed_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                rusqlite::params![d.txid, d.block_hash, d.daa_score as i64, d.orphaned as i64, d.resolved as i64, d.amount_wei as i64, d.relayed_at as i64],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -296,7 +345,7 @@ impl State {
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS processed(txid TEXT PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS processed_deposits(txid TEXT PRIMARY KEY, block_hash TEXT NOT NULL, daa_score INTEGER NOT NULL, orphaned INTEGER NOT NULL DEFAULT 0, resolved INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS processed_deposits(txid TEXT PRIMARY KEY, block_hash TEXT NOT NULL, daa_score INTEGER NOT NULL, orphaned INTEGER NOT NULL DEFAULT 0, resolved INTEGER NOT NULL DEFAULT 0, amount_wei INTEGER NOT NULL DEFAULT 0, relayed_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS paid_exits(id INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS pending_exits(id INTEGER PRIMARY KEY, txid TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS anchors(number INTEGER PRIMARY KEY, hash TEXT NOT NULL, state_root TEXT NOT NULL, l1_txid TEXT NOT NULL, l1_confirmed INTEGER NOT NULL DEFAULT 0, l1_checkpoint TEXT NOT NULL DEFAULT '');
@@ -342,6 +391,27 @@ fn open_db(path: &str) -> Result<rusqlite::Connection, String> {
     if !has_checkpoint {
         c.execute("ALTER TABLE anchors ADD COLUMN l1_checkpoint TEXT NOT NULL DEFAULT ''", [])
             .map_err(|e| e.to_string())?;
+    }
+    for (col, ddl) in [
+        ("amount_wei", "ALTER TABLE processed_deposits ADD COLUMN amount_wei INTEGER NOT NULL DEFAULT 0"),
+        ("relayed_at", "ALTER TABLE processed_deposits ADD COLUMN relayed_at INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        let has_col: bool = c
+            .prepare("PRAGMA table_info(processed_deposits)")
+            .and_then(|mut q| {
+                let rows = q.query_map([], |r| r.get::<_, String>(1))?;
+                let mut found = false;
+                for name in rows.flatten() {
+                    if name == col {
+                        found = true;
+                    }
+                }
+                Ok(found)
+            })
+            .unwrap_or(false);
+        if !has_col {
+            c.execute(ddl, []).map_err(|e| e.to_string())?;
+        }
     }
     Ok(c)
 }
@@ -393,6 +463,13 @@ fn collect_u64(c: &rusqlite::Connection, sql: &str) -> Result<Vec<u64>, String> 
     let mut q = c.prepare(sql).map_err(|e| e.to_string())?;
     let rows = q.query_map([], |r| r.get::<_, i64>(0)).map_err(|e| e.to_string())?;
     Ok(rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?.into_iter().map(|v| v as u64).collect())
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 /// Proses satu deposit: kirim tx `deposit(...)` ke kontrak jembatan di L2.
@@ -517,6 +594,22 @@ async fn relay_found(cfg: &Config, evm: &EvmRpc, found: Vec<FoundDeposit>, state
             state.record_deposit(&key, &block_key, daa_score);
             continue;
         }
+        // Rate-limit jendela 24 jam di relayer (pertahanan berlapis sebelum kontrak V5
+        // yang belum terdanai). Deposit yang melampaui batas ditunda; kursor tidak maju
+        // sehingga deposit dicoba lagi setelah jendela bergeser.
+        let amount_wei_u128 = (dep.amount as u128).checked_mul(10_000_000_000);
+        if let Some(amount_wei) = amount_wei_u128 {
+            let now = unix_now();
+            if !state.window_allows(now, cfg.deposit_window_secs, cfg.deposit_window_limit_wei, amount_wei) {
+                eprintln!(
+                    "deposit {key} ditunda: rate-limit 24 jam {}/{} wei terpakai",
+                    state.window_outflow_at(now, cfg.deposit_window_secs),
+                    cfg.deposit_window_limit_wei
+                );
+                failed = true;
+                break;
+            }
+        }
         let nonce = match evm.alloc(nm).await {
             Ok(x) => x,
             Err(e) => {
@@ -535,7 +628,8 @@ async fn relay_found(cfg: &Config, evm: &EvmRpc, found: Vec<FoundDeposit>, state
                     nonce
                 );
                 state.processed.push(key.clone());
-                state.record_deposit(&key, &block_key, daa_score);
+                let amount_wei = amount_wei_u128.unwrap_or(0).min(u64::MAX as u128) as u64;
+                state.record_deposit_at(&key, &block_key, daa_score, amount_wei, unix_now());
                 n += 1;
             }
             Err(e) => {
@@ -1132,6 +1226,40 @@ mod tests {
         let path = dir.join("rusak.db");
         std::fs::write(&path, b"bukan sqlite").unwrap();
         assert!(State::load(path.to_str().unwrap()).is_err(), "DB korup harus Err, bukan State::default()");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rate_limit_window_counts_only_recent_value() {
+        let mut st = State::default();
+        let limit = 500_000_000_000_000_000u128; // 0.5 CEN
+        assert!(st.window_allows(1_000_000, 86_400, limit, 100_000_000_000_000_000));
+        st.record_deposit_at("tx-lama", &"aa".repeat(32), 10, 150_000_000_000_000_000, 900_000);
+        st.record_deposit_at("tx-baru", &"bb".repeat(32), 11, 100_000_000_000_000_000, 1_000_000);
+        // tx-lama berumur 100.000 dtk (> 24 jam) tidak dihitung; tx-baru 100 dtk dihitung.
+        assert_eq!(st.window_outflow_at(1_000_100, 86_400), 100_000_000_000_000_000);
+        // 0.4 CEN baru masih muat (total 0.5); 0.41 CEN ditolak.
+        assert!(st.window_allows(1_000_100, 86_400, limit, 400_000_000_000_000_000));
+        assert!(!st.window_allows(1_000_100, 86_400, limit, 410_000_000_000_000_000));
+        // Setelah 24 jam bergeser dari relay terakhir, tx-baru kedaluwarsa dan kuota penuh kembali.
+        assert!(st.window_allows(1_000_000 + 86_400 + 1, 86_400, limit, limit));
+        // Limit 0 = nonaktif.
+        assert!(st.window_allows(1_000_100, 86_400, 0, u128::MAX));
+    }
+
+    #[test]
+    fn rate_limit_fields_survive_state_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("relayer-state-window-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.db");
+        let mut st = State::default();
+        st.record_deposit_at("tx1", &"cc".repeat(32), 42, 123_456_789, 2_000_000);
+        st.save(path.to_str().unwrap()).unwrap();
+        let loaded = State::load(path.to_str().unwrap()).unwrap();
+        assert_eq!(loaded.deposits.len(), 1);
+        assert_eq!(loaded.deposits[0].amount_wei, 123_456_789);
+        assert_eq!(loaded.deposits[0].relayed_at, 2_000_000);
+        assert_eq!(loaded.window_outflow_at(2_000_001, 86_400), 123_456_789);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

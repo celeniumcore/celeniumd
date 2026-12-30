@@ -20,8 +20,8 @@ contract CeleniumBridgeV5 {
     address public pendingSigner;
     uint256 public signerEffective;
 
-    uint256 public maxPerDeposit; // batas per deposit (anti-drain satu tx)
-    uint256 public totalCap;      // batas maksimum CEN beredar di L2
+    uint256 public immutable maxPerDeposit; // batas per deposit (anti-drain satu tx)
+    uint256 public immutable totalCap;      // batas maksimum CEN beredar di L2
     uint256 public totalLocked;
     uint64 public exitNonce;
 
@@ -34,10 +34,10 @@ contract CeleniumBridgeV5 {
     uint256 public relayerEffective;
     uint256 private lock;
     uint256 public fundedTotal;
-    uint256 public poolSeed;
+    uint256 public immutable poolSeed;
 
     uint256 public constant WINDOW = 1 days;
-    uint256 public windowLimit;   // maksimum total deposit dalam satu jendela 24 jam
+    uint256 public immutable windowLimit;   // maksimum total deposit dalam satu jendela 24 jam
     uint256 public windowStart;
     uint256 public windowOutflow;
 
@@ -53,9 +53,9 @@ contract CeleniumBridgeV5 {
     event ExitRequested(address indexed from, uint256 amount, bytes l1Address, uint64 exitId);
     event PausedSet(bool state);
     event RelayerProposed(address indexed relayer, uint256 effectiveAt);
-    event RelayerSet(address relayer);
+    event RelayerSet(address indexed relayer);
     event SignerProposed(address indexed signer, uint256 effectiveAt);
-    event SignerSet(address signer);
+    event SignerSet(address indexed signer);
     event OwnershipTransferStarted(address indexed from, address indexed to);
     event OwnershipTransferred(address indexed from, address indexed to);
     event Funded(address indexed from, uint256 amount);
