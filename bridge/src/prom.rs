@@ -478,7 +478,7 @@ pub(crate) static FAUCET_WITHDRAW_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mu
 
 async fn refresh_faucet_funding() {
     let Some(state) = FAUCET_STATE.get() else { return };
-    if state.lock().unwrap().funding_is_fresh() {
+    if !state.lock().unwrap().funding_needs_refresh() {
         return;
     }
     if let (Some(api), Some(address)) = (NODE_API.get(), FAUCET_PAYOUT_ADDRESS.get().and_then(|a| a.as_deref())) {
@@ -990,6 +990,8 @@ async fn handle_http_request(
     }
 
     if request.starts_with("GET /api/faucet/status") {
+        // Status publik juga memicu refresh agar tidak menampilkan cap 0 basi setelah pergantian hari UTC.
+        refresh_faucet_funding().await;
         let body = match FAUCET_STATE.get() {
             None => r#"{"error":"faucet not ready"}"#.to_string(),
             Some(state) => {
@@ -1061,10 +1063,10 @@ async fn handle_http_request(
 
     if request.starts_with("GET /api/faucet/balance") {
         if FAUCET_STATE.get().is_some() && FAUCET_PAYOUT_ADDRESS.get().and_then(|a| a.as_deref()).is_some() {
-            let stale = FAUCET_STATE.get().is_some_and(|state| !state.lock().unwrap().funding_is_fresh());
+            let stale = FAUCET_STATE.get().is_some_and(|state| state.lock().unwrap().funding_needs_refresh());
             if stale {
                 let _guard = FAUCET_WITHDRAW_LOCK.lock().await;
-                let still_stale = FAUCET_STATE.get().is_some_and(|state| !state.lock().unwrap().funding_is_fresh());
+                let still_stale = FAUCET_STATE.get().is_some_and(|state| state.lock().unwrap().funding_needs_refresh());
                 if still_stale {
                     refresh_faucet_funding().await;
                 }

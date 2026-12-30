@@ -633,6 +633,18 @@ impl FaucetState {
         self.funding.is_some_and(|funding| funding.is_fresh(Self::now_secs()))
     }
 
+    /// Snapshot harus di-refresh bila kedaluwarsa ATAU anggaran masih milik hari UTC sebelumnya.
+    /// Tanpa cek hari, snapshot yang diambil sesaat sebelum tengah malam masih "fresh"
+    /// sementara `daily_cap_at` sudah mengembalikan 0 untuk hari baru.
+    pub fn funding_needs_refresh_at(&self, now: u64) -> bool {
+        self.funding_budget_day != now / DAY_SECS
+            || !self.funding.is_some_and(|funding| funding.is_fresh(now))
+    }
+
+    pub fn funding_needs_refresh(&self) -> bool {
+        self.funding_needs_refresh_at(Self::now_secs())
+    }
+
     pub fn service_reserve_pradha(&self) -> u64 {
         crate::reservoir_funds::service_reserve(
             self.peak_daily_spend_pradha.max(self.claimed_today().saturating_add(self.fees_today())),
@@ -749,6 +761,36 @@ mod tests {
         let next_noon = START + DAY_SECS + 43_200;
         state.update_funding(backing, 0, next_noon);
         assert_eq!(state.claim_at(ADDR, "device", next_noon).unwrap().balance_pradha, 251_000);
+    }
+
+    #[test]
+    fn funding_needs_refresh_across_utc_midnight_even_when_snapshot_is_fresh() {
+        use crate::reservoir_funds::{FaucetFundingSnapshot, FundingSnapshot, OPERATIONAL_BUFFER_PRADHA};
+        let mut state = FaucetState::default();
+        let backing = OPERATIONAL_BUFFER_PRADHA + 3_000_000;
+        let before_midnight = START + DAY_SECS - 5;
+        let midnight = START + DAY_SECS;
+        assert!(state.update_funding_sources(
+            FaucetFundingSnapshot {
+                operational: FundingSnapshot { mature_pradha: backing, month: 0, observed_at: before_midnight },
+                reserve: None,
+                reserve_configured: false,
+            },
+            before_midnight,
+        ));
+        assert!(state.funding.is_some_and(|funding| funding.is_fresh(midnight)), "snapshot is still fresh at midnight");
+        assert!(state.funding_needs_refresh_at(midnight));
+        assert_eq!(state.daily_cap_at(midnight), 0);
+        assert!(state.update_funding_sources(
+            FaucetFundingSnapshot {
+                operational: FundingSnapshot { mature_pradha: backing, month: 0, observed_at: midnight },
+                reserve: None,
+                reserve_configured: false,
+            },
+            midnight,
+        ));
+        assert!(state.daily_cap_at(midnight) > 0);
+        assert!(!state.funding_needs_refresh_at(midnight));
     }
 
     #[test]
