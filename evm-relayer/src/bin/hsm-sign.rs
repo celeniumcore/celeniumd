@@ -148,7 +148,35 @@ fn sign_digest(h: &Hsm, digest: &[u8; 32]) -> Result<([u8; 64], u8), String> {
         };
         if let Ok(pk) = recsig.recover(&msg) {
             if pk == pk_expected {
-                return Ok((rs, rec));
+                // Ethereum (EIP-2) wajib low-S: bila s > N/2 → s' = N - s dan recid ^= 1.
+                const N: [u8; 32] = [
+                    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe,
+                    0xba, 0xae, 0xdc, 0xe6, 0xaf, 0x48, 0xa0, 0x3b, 0xbf, 0xd2, 0x5e, 0x8c, 0xd0, 0x36, 0x41, 0x41,
+                ];
+                const HALF: [u8; 32] = [
+                    0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                    0x5d, 0x57, 0x6e, 0x73, 0x57, 0xa4, 0x50, 0x1d, 0xdf, 0xe9, 0x2f, 0x46, 0x68, 0x1b, 0x20, 0xa0,
+                ];
+                let mut rs_out = rs;
+                let mut rec_out = rec;
+                if rs_out[32..] > HALF[..] {
+                    // s' = N - s (big-endian 32 byte, tanpa borrow)
+                    let mut out = [0u8; 32];
+                    let mut borrow = 0i16;
+                    for i in (0..32).rev() {
+                        let d = N[i] as i16 - rs_out[32 + i] as i16 - borrow;
+                        if d < 0 {
+                            out[i] = (d + 256) as u8;
+                            borrow = 1;
+                        } else {
+                            out[i] = d as u8;
+                            borrow = 0;
+                        }
+                    }
+                    rs_out[32..].copy_from_slice(&out);
+                    rec_out ^= 1;
+                }
+                return Ok((rs_out, rec_out));
             }
         }
     }
