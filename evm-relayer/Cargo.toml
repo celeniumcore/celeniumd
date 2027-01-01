@@ -23,3 +23,4 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 hex.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+cryptoki = "0.12.1"

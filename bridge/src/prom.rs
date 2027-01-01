@@ -1202,43 +1202,13 @@ async fn handle_http_request(
     }
 
     if request.starts_with("POST /api/send") {
-        let body_start = request.find("\r\n\r\n").unwrap_or(request.len());
-        #[allow(clippy::arithmetic_side_effects, reason = "ARITH-SAFETY(LENGTH)")]
-        let body = &request[body_start + 4..];
-
-        let resp_json = match NODE_API.get() {
-            None => r#"{"error":"node api not ready"}"#.to_string(),
-            Some(api) => match serde_json::from_str::<serde_json::Value>(body) {
-                Err(e) => serde_json::json!({ "error": format!("invalid json: {e}") }).to_string(),
-                Ok(v) => {
-                    let from = v.get("from").and_then(|x| x.as_str()).unwrap_or("");
-                    let to = v.get("to").and_then(|x| x.as_str()).unwrap_or("");
-                    let amount = v.get("amountPradha").and_then(|x| x.as_u64()).unwrap_or(0);
-                    // feePradha=0 (or omitted) means "auto" — bridge computes the real
-                    // mass-based fee for the selected UTXO set. A non-zero value is
-                    // treated as a caller-supplied exact fee for backward compat.
-                    let fee = v.get("feePradha").and_then(|x| x.as_u64()).filter(|f| *f > 0);
-                    let privkey = v.get("privateKeyHex").and_then(|x| x.as_str()).unwrap_or("");
-
-                    if from.is_empty() || to.is_empty() || privkey.is_empty() || amount == 0 {
-                        serde_json::json!({ "error": "missing from/to/amountPradha/privateKeyHex" }).to_string()
-                    } else {
-                        match api.send_coins(from, to, amount, fee, privkey).await {
-                            Ok((txid, fee_pradha)) => serde_json::json!({ "txid": txid, "feePradha": fee_pradha }).to_string(),
-                            Err(e) => {
-                                tracing::warn!("send_coins failed: {e:#}");
-                                serde_json::json!({ "error": format!("{e:#}") }).to_string()
-                            }
-                        }
-                    }
-                }
-            },
-        };
-
+        // Dihapus pasca-audit 2027-01-01: endpoint menerima privateKeyHex dari internet.
+        // Frontend tidak memakainya; signing tidak boleh dilakukan server-side.
+        let body = r#"{"error":"endpoint dinonaktifkan (audit 2027-01-01)"}"#;
         let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\n\r\n{}",
-            resp_json.len(),
-            resp_json
+            "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
         );
         send_response(stream, response).await?;
         return Ok(());

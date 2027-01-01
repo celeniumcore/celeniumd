@@ -166,10 +166,19 @@ impl EvmTx {
     /// Kembalikan raw tx EIP-1559 (0x02 || RLP) siap `eth_sendRawTransaction`.
     pub fn sign(&self, sk: &secp256k1::SecretKey) -> Vec<u8> {
         let h = self.signing_hash();
-        let msg = secp256k1::Message::from_digest(h);
-        let sig = secp256k1::SECP256K1.sign_ecdsa_recoverable(&msg, sk);
-        let (rec, rs) = sig.serialize_compact();
-        let y_parity = rec.to_i32() as u64;
+        let (rec_i, rs) = match hsm_sign_recoverable(&h) {
+            Some(r) => {
+                let (rec, rs) = r.expect("HSM sign gagal");
+                (rec, rs)
+            }
+            None => {
+                let msg = secp256k1::Message::from_digest(h);
+                let sig = secp256k1::SECP256K1.sign_ecdsa_recoverable(&msg, sk);
+                let (rec, rs) = sig.serialize_compact();
+                (rec.to_i32(), rs)
+            }
+        };
+        let y_parity = rec_i as u64;
         let mut fields = field_list(self);
         fields.push(rlp_u64(y_parity));
         fields.push(rlp_strip(&rs[..32]));
@@ -240,14 +249,49 @@ pub fn deposit_digest_v3(chain_id: u64, bridge: &[u8; 20], l1_txid: &[u8; 32], t
 
 /// Tanda tangan EIP-712 `r||s||v` (v ∈ {27,28}) — bisa diverifikasi ecrecover di kontrak.
 pub fn sign_digest(sk: &secp256k1::SecretKey, digest: &[u8; 32]) -> [u8; 65] {
-    let msg = secp256k1::Message::from_digest(*digest);
-    let sig = secp256k1::SECP256K1.sign_ecdsa_recoverable(&msg, sk);
-    let (rec, rs) = sig.serialize_compact();
+    let (rec_i, rs) = match hsm_sign_recoverable(digest) {
+        Some(r) => r.expect("HSM sign gagal"),
+        None => {
+            let msg = secp256k1::Message::from_digest(*digest);
+            let sig = secp256k1::SECP256K1.sign_ecdsa_recoverable(&msg, sk);
+            let (rec, rs) = sig.serialize_compact();
+            (rec.to_i32(), rs)
+        }
+    };
     let mut out = [0u8; 65];
     out[..32].copy_from_slice(&rs[..32]);
     out[32..64].copy_from_slice(&rs[32..]);
-    out[64] = 27 + rec.to_i32() as u8;
+    out[64] = 27 + rec_i as u8;
     out
+}
+
+/// Tanda tangan ECDSA recoverable lewat helper PKCS#11 (`EVM_HSM_SIGNER_BIN`).
+/// None = HSM tidak dikonfigurasi → relayer memakai kunci lokal seperti biasa.
+/// Signature dibaca dari stdout: 65 byte hex = r(32)||s(32)||recid(0/1).
+fn hsm_sign_recoverable(hash: &[u8; 32]) -> Option<Result<(i32, [u8; 64]), String>> {
+    let bin = std::env::var("EVM_HSM_SIGNER_BIN").ok().filter(|s| !s.is_empty())?;
+    let out = match std::process::Command::new(&bin).arg("--sign").arg(hex::encode(hash)).output() {
+        Ok(o) => o,
+        Err(e) => return Some(Err(format!("spawn hsm-sign: {e}"))),
+    };
+    if !out.status.success() {
+        return Some(Err(format!(
+            "hsm-sign exit {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    let s = String::from_utf8_lossy(&out.stdout);
+    let bytes = match hex::decode(s.trim()) {
+        Ok(b) => b,
+        Err(e) => return Some(Err(format!("hex hsm: {e}"))),
+    };
+    if bytes.len() != 65 {
+        return Some(Err(format!("panjang sig HSM {} != 65", bytes.len())));
+    }
+    let mut rs = [0u8; 64];
+    rs.copy_from_slice(&bytes[..64]);
+    Some(Ok((bytes[64] as i32, rs)))
 }
 
 /// `deposit(bytes32,address,uint256,uint64,bytes)` + lampiran sig 65 byte (V3).
