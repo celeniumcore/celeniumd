@@ -39,7 +39,7 @@ Guest `guest-l1-deposit` masih menerima input fixture dari host:
 - `l1_txid = 3ee945caccfd041caad855b41968a6259242dd9c53cfe2fc21b898f83b2b1c71`
 - `l1_block_hash = 0x1111…1111`, `confirmations = 6`
 
-Guest belum memverifikasi header L1/kHeavyHash, belum memverifikasi transaksi ada di blok
+Guest belum memverifikasi header L1/rafflesiaHash, belum memverifikasi transaksi ada di blok
 yang di-commit (`header_committed` masih placeholder), dan belum mengikat `l1_block_hash`
 ke chain L1 nyata. Karena itu proof ini **tidak boleh** dipakai untuk payout/deposit
 produksi. Langkah trustless berikutnya: ganti placeholder dengan verifikasi header/inclusion

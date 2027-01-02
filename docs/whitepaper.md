@@ -1,11 +1,11 @@
 # Celenium (CEN) — Whitepaper
 
-**Versi 1.1 · 11 November 2026**
+**Versi 1.2 · 2 Januari 2027**
 
 Celenium (CEN) adalah cryptocurrency Proof-of-Work berbasis DAG yang di-fork
 dari rusty-kaspa (implementasi Rust dari Kaspa). Celenium mempertahankan
 konsensus GHOSTDAG, throughput 10 blok per detik sejak genesis, dan algoritma
-PoW kHeavyHash, lalu menata ulang ekonomi jaringan: 76.09% supply ditambang
+PoW rafflesiaHash, lalu menata ulang ekonomi jaringan: 76.09% supply ditambang
 secara terbuka dan 23.91% dialokasikan sebagai premine terdokumentasi yang
 terkunci waktu secara **on-chain** (CLTV + multisig 2-of-3) dengan jadwal unlock
 bulanan yang bisa diverifikasi publik.
@@ -24,7 +24,7 @@ bulanan yang bisa diverifikasi publik.
 | Block rate | 10 blok/detik (100 ms) sejak genesis |
 | Halving | setiap 4 tahun, 17 era, hingga halving selesai |
 | Konsensus | GHOSTDAG (k = 124, max 16 parent) |
-| PoW | kHeavyHash |
+| PoW | rafflesiaHash |
 | Prefix alamat | `cen69` (mainnet), `cen69test`, `cen69sim`, `cen69dev` |
 | Node software | `celeniumd` (Rust), lisensi open source |
 
@@ -134,6 +134,29 @@ Pesan wire gRPC/P2P di-rename dari `Kaspad*` menjadi `Celeniumd*`. Klien dari
 ekosistem Kaspa tidak kompatibel secara wire dan harus memakai SDK Celenium
 (wasm/Rust). Perubahan ini tercatat di CHANGELOG sebagai breaking change.
 
+### 4.6 rafflesiaHash
+
+rafflesiaHash adalah fungsi hash Proof-of-Work Celenium — nama Celenium untuk
+konstruksi cSHAKE256 berbasis matriks 64×64 yang diturunkan dari hash PoW
+Kaspa (rusty-kaspa). Konstanta awal dan domain cSHAKE tidak berubah pada
+penamaan ini, sehingga hash blok dan aturan konsensus tetap sama (bukan hard
+fork).
+
+Keunggulan rafflesiaHash:
+
+- **Ramah ASIC.** State hash hanya 25 word 64-bit (200 B) plus matriks 64×64
+  u16 (8 KiB); satu hash dihitung dengan satu panggilan keccak-f[1600] tanpa
+  DAG besar. Pipeline ASIC/FPGA sederhana, latency rendah, energi per hash kecil.
+- **Verifikasi murah.** Node cukup satu f1600 per header untuk memverifikasi
+  PoW, sehingga throughput 10 blok/detik tetap ringan bagi node rumahan.
+- **Ramah GPU lewat dual-algo.** Celenium menerima dua algoritma PoW yang
+  di-OR: header versi 2 (rafflesiaHash) atau header KawPow (bit 15). Penambang
+  GPU dapat memakai jalur KawPow tanpa bersaing langsung dengan ASIC di jalur
+  rafflesiaHash; keduanya harus memenuhi target DAA yang sama. Aktivasi KawPow
+  mengikuti gate audit (lihat `docs/kawpow-dual-algo.md`).
+- **Hemat memori.** Tidak ada dataset besar seperti DAG Ethash, cocok untuk
+  perangkat dengan RAM kecil.
+
 ## 5. Mining
 
 Mining solo berjalan melalui `celenium-stratum-bridge` dengan CPU miner
@@ -227,5 +250,5 @@ Spesifikasi teknis lengkap: `docs/faucet-reservoir-spec.md`.
   siapa pun.
 - `crypto/txscript/examples/gen_premine_cltv.rs`: generator/verifikasi script
   CLTV + multisig premine.
-- Upstream: Kaspa / rusty-kaspa (GHOSTDAG, kHeavyHash). Terima kasih kepada
+- Upstream: Kaspa / rusty-kaspa (GHOSTDAG; rafflesiaHash diturunkan dari hash PoW Kaspa). Terima kasih kepada
   komunitas Kaspa atas fondasi open source-nya.

@@ -1,5 +1,5 @@
-// Test debug: cetak nilai antara kHeavyHash untuk validasi implementasi JS/WGSL
-use celenium_hashes::{Hash, KHeavyHash, PowHash};
+// Test debug: cetak nilai antara rafflesiaHash untuk validasi implementasi JS/WGSL
+use celenium_hashes::{Hash, RafflesiaHash, PowHash};
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{:02x}", x)).collect()
@@ -26,6 +26,6 @@ fn debug_intermediates() {
     let hv = matrix.heavy_hash(pow_hash);
     println!("heavy={}", hex(&hv.as_bytes()));
 
-    let out = KHeavyHash::hash(hv);
+    let out = RafflesiaHash::hash(hv);
     println!("final={}", hex(&out.as_bytes()));
 }

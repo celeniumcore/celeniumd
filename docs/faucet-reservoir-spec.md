@@ -11,7 +11,7 @@ yang masih rancangan operasional/deploy.
 ## 1. Tujuan
 
 Memberi *rewards partisipasi* kecil kepada miner ponsel (yang secara praktis
-tidak menambang di kHeavyHash) agar keterlibatan tetap hidup, tanpa:
+tidak menambang di rafflesiaHash) agar keterlibatan tetap hidup, tanpa:
 
 - mengubah emisi / konsensus (tanpa hardfork, tanpa regenesis),
 - memotong premine,

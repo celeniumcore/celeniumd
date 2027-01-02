@@ -288,7 +288,7 @@ Bukti eksekusi (terverifikasi di VPS):
   ada di folder yang sama.
 - **Batas jujur:** proof tersebut memakai input fixture (`chain_id=13370`, amount 5.000.000,
   `l1_txid=3ee945…`, `l1_block_hash=0x11…`, confirmations 6). Guest belum memverifikasi
-  header/kHeavyHash maupun inclusion L1 (`header_committed` placeholder). Jadi ini bukti
+  header/rafflesiaHash maupun inclusion L1 (`header_committed` placeholder). Jadi ini bukti
   pipeline + verifier, **bukan** trustless proof; jalur payout tetap memakai gerbang anchor.
 - **X-9/X-10 live:** binary `celenium-evm-relayer` SHA-256 `9cc2e5d9f57352c84b4833a0…`
   di-deploy ke `/opt/celenium-l2/`, service aktif; tabel `processed_deposits` terbentuk;
@@ -374,7 +374,7 @@ Bukti eksekusi (terverifikasi di VPS):
   `docs/self-audit-2026-12-30.md` — self-audit, bukan audit pihak ketiga.
 - **V5 on-chain tetap belum deploy:** pool V4 0,06 CEN tidak dapat di-rescue dan saldo
   owner tidak cukup untuk seed V5; gate ini tetap terbuka.
-- **Gate lain tetap terbuka:** SP1 guest fixture (header/kHeavyHash/inclusion L1 belum),
+- **Gate lain tetap terbuka:** SP1 guest fixture (header/rafflesiaHash/inclusion L1 belum),
   audit independen, HSM/KMS, sequencer tunggal/finality, liveness L1. **Verdict tetap
   belum layak mainnet penuh.**
 

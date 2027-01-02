@@ -100,7 +100,7 @@ sampai ada saldo pool yang sah.
 - **Bukan audit pihak ketiga**: ini self-review + tooling otomatis; tidak boleh disebut
   "audited".
 - **Trust root belum trustless**: SP1 guest masih memakai fixture; belum verifikasi header /
-  kHeavyHash / inclusion L1; payout produksi masih gerbang anchor C-lite + 2-dari-2.
+  rafflesiaHash / inclusion L1; payout produksi masih gerbang anchor C-lite + 2-dari-2.
 - **V5 on-chain belum deploy** (lihat di atas); cap V4 on-chain tidak berubah.
 - **HSM/KMS**: signer sudah lintas host (WSL + tunnel), tetapi kunci masih software di desktop,
   belum HSM/KMS.

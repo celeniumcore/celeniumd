@@ -4,13 +4,13 @@
 
 Celeniumd is the reference full node implementation of Celenium (CEN), a proof-of-work blockDAG network — the node, the L2 chain, and the mining server in one binary set. One node runs the whole stack:
 
-- **L1** — the Celenium blockDAG node: GHOSTDAG consensus, kHeavyHash proof-of-work, UTXO ledger, mempool, P2P networking, and JSON-RPC / wRPC / gRPC services.
+- **L1** — the Celenium blockDAG node: GHOSTDAG consensus, rafflesiaHash proof-of-work, UTXO ledger, mempool, P2P networking, and JSON-RPC / wRPC / gRPC services.
 - **L2** — an EVM-compatible chain (chain ID 13371): chain spec, bridge contracts, L1 ⇄ L2 relayer, and an L2 follower/sequencer.
 - **Mining** — a Stratum server with a built-in CPU miner that submits blocks to the local L1 node.
 
 ## What is Celenium
 
-Celenium is a proof-of-work blockDAG network built on GHOSTDAG and kHeavyHash, developed from Kaspa's Rust codebase. It targets 10 blocks per second and uses the `cen69` address prefix. Project information is published at [celenium.web.id](https://celenium.web.id).
+Celenium is a proof-of-work blockDAG network built on GHOSTDAG and rafflesiaHash, developed from Kaspa's Rust codebase. It targets 10 blocks per second and uses the `cen69` address prefix. Project information is published at [celenium.web.id](https://celenium.web.id).
 
 ## Repository layout
 

@@ -76,7 +76,7 @@ Catatan penting soal premine:
 - GHOSTDAG: `ghostdag_k = 124`, `max_block_parents = 16`, mergeset limits
   (dari `BlockrateParams::new::<10>()`).
 - Block rate 10 BPS dan seluruh parameter blockrate.
-- Proof of Work kHeavyHash dan seluruh aturan DAA.
+- Proof of Work rafflesiaHash dan seluruh aturan DAA.
 - Mass limits, KIP-0009 storage mass parameter.
 - Struktur wallet, derivasi kunci, PSKT.
 - Nama crate direname penuh ke `celenium_*` (commit rename fork); merge dari

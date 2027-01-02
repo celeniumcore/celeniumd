@@ -98,7 +98,7 @@ ssh -p 20158 root@109.123.235.168 'strings /usr/local/bin/celeniumd-mainnet | gr
 ## 7. Langkah berikut (Fase 2)
 
 1. Buat `zk-prover/` (workspace baru): `guest-l1-deposit`, `guest-l2-exit`, `host`, `verifier-abi`.
-2. Guest 1 membuktikan: header L1 (kHeavyHash) + depth ≥ 6 + output-0 ke skrip vault +
+2. Guest 1 membuktikan: header L1 (rafflesiaHash) + depth ≥ 6 + output-0 ke skrip vault +
    payload `CELVM|1|1|chainId|amount|l2addr` — public values = hash header, txid, amount, addr.
 3. Guest 2 membuktikan: MPT proof `ExitRequested` terhadap `stateRoot` blok L2 yang di-anchor.
 4. Verifying key Groth16 SP1 → konstanta covenant L1 + `SP1Verifier` di L2.

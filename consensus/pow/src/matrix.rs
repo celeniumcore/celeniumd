@@ -1,5 +1,5 @@
 use crate::xoshiro::XoShiRo256PlusPlus;
-use celenium_hashes::{Hash, KHeavyHash};
+use celenium_hashes::{Hash, RafflesiaHash};
 use std::mem::MaybeUninit;
 
 #[derive(Debug, Ord, PartialOrd, Eq, PartialEq)]
@@ -126,7 +126,7 @@ impl Matrix {
 
         // Concatenate 4 LSBs back to 8 bit xor with sum1
         product.iter_mut().zip(hash.as_bytes()).for_each(|(p, h)| *p ^= h);
-        KHeavyHash::hash(Hash::from_bytes(product))
+        RafflesiaHash::hash(Hash::from_bytes(product))
     }
 }
 
